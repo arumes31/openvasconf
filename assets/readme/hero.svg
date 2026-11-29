@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" width="1200" height="400" role="img" aria-labelledby="t d">
+  <title id="t">openvasconf</title>
+  <desc id="d">Customer IPv4 scope is normalized, split into targets of at most 4,095 IPs, and reconciled into weekly Greenbone scan tasks.</desc>
+  <rect width="1200" height="400" rx="24" fill="#0f1a17"/>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <text x="64" y="112" font-size="60" font-weight="700" fill="#e8f5ef">openvasconf</text>
+    <text x="64" y="160" font-size="26" fill="#9fc9b6">Customer IPv4 scope in. Weekly Greenbone scans out.</text>
+    <text x="64" y="196" font-size="20" fill="#6f9a87">Plan, pack, schedule, and reconcile over GMP.</text>
+
+    <!-- motif: scope entries packed into capped targets -->
+    <g font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="20">
+      <rect x="64" y="236" width="300" height="120" rx="14" fill="#16261f" stroke="#2c4a3d"/>
+      <text x="84" y="270" fill="#9fc9b6">10.1.0.0/16</text>
+      <text x="84" y="302" fill="#9fc9b6">192.168.10.0</text>
+      <text x="84" y="334" fill="#9fc9b6">7.7.7.7/32</text>
+    </g>
+    <path d="M380 296 H452" stroke="#4fd1a1" stroke-width="4" fill="none"/>
+    <path d="M446 286 L462 296 L446 306 Z" fill="#4fd1a1"/>
+
+    <g font-size="20" font-weight="600">
+      <rect x="478" y="236" width="150" height="54" rx="12" fill="#1d3a2f"/>
+      <text x="553" y="270" text-anchor="middle" fill="#e8f5ef">Private 1</text>
+      <rect x="642" y="236" width="150" height="54" rx="12" fill="#1d3a2f"/>
+      <text x="717" y="270" text-anchor="middle" fill="#e8f5ef">Private 2</text>
+      <rect x="806" y="236" width="150" height="54" rx="12" fill="#1d3a2f" opacity="0.6"/>
+      <text x="881" y="270" text-anchor="middle" fill="#e8f5ef">… 18</text>
+      <rect x="478" y="302" width="150" height="54" rx="12" fill="#3a2f1d"/>
+      <text x="553" y="336" text-anchor="middle" fill="#f5e6c8">WAN 1</text>
+    </g>
+    <text x="642" y="336" font-size="18" fill="#6f9a87">≤ 4,095 IPs per target</text>
+
+    <path d="M972 296 H1028" stroke="#4fd1a1" stroke-width="4" fill="none"/>
+    <path d="M1022 286 L1038 296 L1022 306 Z" fill="#4fd1a1"/>
+    <rect x="1050" y="236" width="86" height="120" rx="14" fill="#16261f" stroke="#4fd1a1"/>
+    <text x="1093" y="284" font-size="20" font-weight="700" text-anchor="middle" fill="#4fd1a1">Tue</text>
+    <text x="1093" y="314" font-size="20" text-anchor="middle" fill="#9fc9b6">09:42</text>
+  </g>
+</svg>
