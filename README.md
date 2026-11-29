@@ -1,9 +1,15 @@
-# openvasconf
+<p align="center">
+  <img src="assets/readme/hero.svg" width="100%" alt="openvasconf: customer IPv4 scope is split into capped private and WAN targets and given a weekly Greenbone scan slot">
+</p>
 
-[![CI](https://github.com/arumes31/openvasconf/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/arumes31/openvasconf/actions/workflows/ci.yml)
-[![Security](https://github.com/arumes31/openvasconf/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/arumes31/openvasconf/actions/workflows/security.yml)
-[![Supply chain](https://github.com/arumes31/openvasconf/actions/workflows/supply-chain.yml/badge.svg?branch=main)](https://github.com/arumes31/openvasconf/actions/workflows/supply-chain.yml)
-[![Container](https://github.com/arumes31/openvasconf/actions/workflows/container.yml/badge.svg?branch=main)](https://github.com/arumes31/openvasconf/actions/workflows/container.yml)
+<p align="center">
+  <a href="https://github.com/arumes31/openvasconf/actions/workflows/ci.yml"><img src="https://github.com/arumes31/openvasconf/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/arumes31/openvasconf/actions/workflows/security.yml"><img src="https://github.com/arumes31/openvasconf/actions/workflows/security.yml/badge.svg?branch=main" alt="Security"></a>
+  <a href="https://github.com/arumes31/openvasconf/actions/workflows/supply-chain.yml"><img src="https://github.com/arumes31/openvasconf/actions/workflows/supply-chain.yml/badge.svg?branch=main" alt="Supply chain"></a>
+  <a href="https://github.com/arumes31/openvasconf/actions/workflows/container.yml"><img src="https://github.com/arumes31/openvasconf/actions/workflows/container.yml/badge.svg?branch=main" alt="Container"></a>
+</p>
+
+# openvasconf
 
 `openvasconf` is a small, single-admin control plane that turns customer IPv4
 scope into recurring Greenbone/OpenVAS targets and scan tasks. It normalizes and
@@ -17,7 +23,40 @@ the desired configuration through GMP.
 > setup for production. Check the workflow badges before using a revision and
 > only scan networks for which you have explicit authorization.
 
-## Table of contents
+## At a glance
+
+Paste a customer's scope:
+
+```text
+10.1.0.0/16
+192.168.10.0
+7.7.7.7/32
+```
+
+and `openvasconf` creates 18 private target/task pairs, one WAN pair, and one
+weekly schedule in Greenbone, then keeps them in sync. The full rules are in
+[Planning rules](#planning-rules).
+
+**Why use it instead of clicking through Greenbone:**
+
+- **Deterministic planning** — the preview and the reconciler share one planner:
+  ranges become exact CIDRs, overlaps are scanned once, private and WAN space
+  never share a target, and special-use ranges are rejected.
+- **Reconciled, not scripted** — desired state lives in SQLite; a periodic
+  reconciler converges Greenbone to it and records audit and run history.
+- **Spread-out scans** — each customer gets a cryptographically random slot
+  inside a configurable weekly window.
+- **Findings follow through** — completed reports are stored as normalized
+  snapshots with CSV, JSON, SARIF, and PDF export, and eligible findings can
+  open tickets through [Hookwise](#hookwise-ticket-integration).
+- **Hardened container** — static Go binary, non-root, read-only root
+  filesystem, GMP only over the `gvmd` Unix socket.
+
+**Start here:** [Quick start with Greenbone](#quick-start-with-greenbone) →
+[First-run configuration](#first-run-configuration) → [Add a customer](#add-a-customer).
+
+<details>
+<summary><b>Table of contents</b></summary>
 
 - [What it creates](#what-it-creates)
 - [Planning rules](#planning-rules)
@@ -36,6 +75,8 @@ the desired configuration through GMP.
 - [Development](#development)
 - [GitHub automation and releases](#github-automation-and-releases)
 - [Current scope and limitations](#current-scope-and-limitations)
+
+</details>
 
 ## What it creates
 
