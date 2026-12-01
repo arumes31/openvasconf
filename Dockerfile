@@ -28,8 +28,8 @@ FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0
 RUN apk add --no-cache \
         docker-cli=29.9.3-r1 \
         docker-cli-compose=5.7.2-r0 \
-        libcrypto3=3.5.9-r0 \
-        libssl3=3.5.9-r0 \
+        libcrypto3=3.5.9-r2 \
+        libssl3=3.5.9-r2 \
     && addgroup -g 1001 -S openvasconf \
     && adduser -u 1001 -S -D -H -G openvasconf openvasconf \
     && install -d -o openvasconf -g openvasconf -m 0700 /state /backups \
@@ -44,8 +44,8 @@ ENTRYPOINT ["/usr/local/bin/openvasconf-updater"]
 FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
 
 RUN apk add --no-cache \
-        libcrypto3=3.5.9-r0 \
-        libssl3=3.5.9-r0 \
+        libcrypto3=3.5.9-r2 \
+        libssl3=3.5.9-r2 \
     && addgroup -g 1001 -S openvasconf \
     && adduser -u 1001 -S -D -H -G openvasconf openvasconf \
     && install -d -o openvasconf -g openvasconf -m 0700 /data

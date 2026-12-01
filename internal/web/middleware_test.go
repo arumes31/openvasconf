@@ -7,6 +7,8 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -16,28 +18,72 @@ func TestLoginLimiterBudgets(t *testing.T) {
 
 	now := time.Now()
 	limiter := newLoginLimiter()
+	// reserve counts each attempt itself, so in-flight attempts spend the budget
+	// before their password check finishes.
 	for range loginClientFailures {
-		if !limiter.allowed("192.0.2.1", now) {
+		if !limiter.reserve("192.0.2.1", now) {
 			t.Fatal("client blocked before its failure budget was spent")
 		}
-		limiter.failure("192.0.2.1", now)
 	}
-	if limiter.allowed("192.0.2.1", now) {
+	if limiter.reserve("192.0.2.1", now) {
 		t.Error("client allowed after spending its failure budget")
 	}
-	if !limiter.allowed("192.0.2.2", now) {
+	if !limiter.reserve("192.0.2.2", now) {
 		t.Error("unrelated client blocked by another client's failures")
 	}
-	if !limiter.allowed("192.0.2.1", now.Add(loginWindow+time.Second)) {
+	if !limiter.reserve("192.0.2.1", now.Add(loginWindow+time.Second)) {
 		t.Error("client still blocked after the window elapsed")
 	}
 
 	global := newLoginLimiter()
 	for index := range loginGlobalFailures {
-		global.failure(fmt.Sprintf("198.51.100.%d", index), now)
+		global.reserve(fmt.Sprintf("198.51.100.%d", index), now)
 	}
-	if global.allowed("203.0.113.9", now) {
+	if global.reserve("203.0.113.9", now) {
 		t.Error("fresh client allowed after the global failure budget was spent")
+	}
+	global.success("198.51.100.0", now)
+	if !global.reserve("203.0.113.9", now) {
+		t.Error("successful login did not return its slot to the global budget")
+	}
+}
+
+func TestLoginLimiterSuccessAndReleaseRemoveOwnReservation(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now()
+	later := now.Add(time.Second)
+	limiter := newLoginLimiter()
+	limiter.reserve("192.0.2.1", now)
+	limiter.reserve("192.0.2.2", later)
+	limiter.success("192.0.2.1", now)
+	if len(limiter.global) != 1 || !limiter.global[0].Equal(later) {
+		t.Errorf("global after success = %v, want only the other client's attempt", limiter.global)
+	}
+
+	limiter.release("192.0.2.2", later)
+	if len(limiter.global) != 0 || len(limiter.attempts) != 0 {
+		t.Errorf("after release global = %v attempts = %v, want both empty", limiter.global, limiter.attempts)
+	}
+}
+
+func TestLoginLimiterConcurrentReservations(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now()
+	limiter := newLoginLimiter()
+	var granted atomic.Int32
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Go(func() {
+			if limiter.reserve("192.0.2.1", now) {
+				granted.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if got := granted.Load(); got != loginClientFailures {
+		t.Errorf("concurrent attempts granted = %d, want %d", got, loginClientFailures)
 	}
 }
 
@@ -47,15 +93,17 @@ func TestLoginLimiterBoundsClientMap(t *testing.T) {
 	now := time.Now()
 	limiter := newLoginLimiter()
 	for index := range loginMaxClients + 100 {
-		limiter.failure(fmt.Sprintf("client-%d", index), now)
+		limiter.global = nil // isolate the per-client map from the global budget
+		limiter.reserve(fmt.Sprintf("client-%d", index), now)
 	}
 	if got := len(limiter.attempts); got > loginMaxClients+1 {
 		t.Errorf("tracked clients = %d, want at most %d", got, loginMaxClients+1)
 	}
 	limiter.global = nil
-	limiter.allowed("client-0", now.Add(loginWindow+time.Second))
-	if got := len(limiter.attempts); got != 0 {
-		t.Errorf("tracked clients after sweep = %d, want 0", got)
+	limiter.reserve("client-0", now.Add(loginWindow+time.Second))
+	// Only the attempt just reserved survives the sweep.
+	if got := len(limiter.attempts); got != 1 {
+		t.Errorf("tracked clients after sweep = %d, want 1", got)
 	}
 }
 
