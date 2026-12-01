@@ -33,7 +33,8 @@ func (s *Server) loginPage(response http.ResponseWriter, request *http.Request) 
 
 func (s *Server) login(response http.ResponseWriter, request *http.Request) {
 	client := s.loginClient(request)
-	if !s.loginLimiter.reserve(client, time.Now()) {
+	reservedAt := time.Now()
+	if !s.loginLimiter.reserve(client, reservedAt) {
 		s.render(response, request, "login.html", pageData{
 			Title: "Operator login",
 			Error: "Too many login attempts. Wait before trying again.",
@@ -53,11 +54,12 @@ func (s *Server) login(response http.ResponseWriter, request *http.Request) {
 		return
 	}
 	if err != nil {
+		s.loginLimiter.release(client, reservedAt)
 		s.logger.Error("login failed", "error", err)
 		http.Error(response, "service temporarily unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	s.loginLimiter.success(client)
+	s.loginLimiter.success(client, reservedAt)
 	if _, err := s.issueCSRFToken(response, request); err != nil {
 		s.logger.Error("rotating request token failed", "error", err)
 		http.Error(response, "unable to initialize request security", http.StatusInternalServerError)

@@ -203,15 +203,39 @@ func (l *loginLimiter) reserve(client string, now time.Time) bool {
 }
 
 // success clears the client's attempts after a successful login and returns
-// its reserved slot to the global budget.
-func (l *loginLimiter) success(client string) {
+// the attempt reserved at the given time to the global budget.
+func (l *loginLimiter) success(client string, reservedAt time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	delete(l.attempts, l.key(client))
-	if len(l.global) > 0 {
-		l.global = l.global[:len(l.global)-1]
+	l.global = removeAttempt(l.global, reservedAt)
+}
+
+// release returns an attempt reserved at the given time when the login failed
+// for a reason other than the credentials, such as a backend error.
+func (l *loginLimiter) release(client string, reservedAt time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	key := l.key(client)
+	if remaining := removeAttempt(l.attempts[key], reservedAt); len(remaining) == 0 {
+		delete(l.attempts, key)
+	} else {
+		l.attempts[key] = remaining
 	}
+	l.global = removeAttempt(l.global, reservedAt)
+}
+
+// removeAttempt drops one entry equal to reservedAt. Entries already pruned
+// from the window are simply not found.
+func removeAttempt(attempts []time.Time, reservedAt time.Time) []time.Time {
+	for index, attempt := range attempts {
+		if attempt.Equal(reservedAt) {
+			return append(attempts[:index], attempts[index+1:]...)
+		}
+	}
+	return attempts
 }
 
 // key returns the bucket for client, falling back to the shared overflow
