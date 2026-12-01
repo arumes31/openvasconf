@@ -177,7 +177,10 @@ func newLoginLimiter() *loginLimiter {
 	return &loginLimiter{attempts: make(map[string][]time.Time)}
 }
 
-func (l *loginLimiter) allowed(client string, now time.Time) bool {
+// reserve reports whether client may attempt a login and, if so, counts the
+// attempt at once, so concurrent requests cannot all pass the check before the
+// first slow password comparison records a failure.
+func (l *loginLimiter) reserve(client string, now time.Time) bool {
 	cutoff := now.Add(-loginWindow)
 
 	l.mu.Lock()
@@ -190,28 +193,25 @@ func (l *loginLimiter) allowed(client string, now time.Time) bool {
 	}
 	key := l.key(client)
 	recent := recentAttempts(l.attempts[key], cutoff)
-	if len(recent) == 0 {
-		delete(l.attempts, key)
-	} else {
+	if len(recent) >= loginClientFailures {
 		l.attempts[key] = recent
+		return false
 	}
-	return len(recent) < loginClientFailures
-}
-
-func (l *loginLimiter) failure(client string, now time.Time) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	key := l.key(client)
-	l.attempts[key] = append(l.attempts[key], now)
+	l.attempts[key] = append(recent, now)
 	l.global = append(l.global, now)
+	return true
 }
 
+// success clears the client's attempts after a successful login and returns
+// its reserved slot to the global budget.
 func (l *loginLimiter) success(client string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	delete(l.attempts, l.key(client))
+	if len(l.global) > 0 {
+		l.global = l.global[:len(l.global)-1]
+	}
 }
 
 // key returns the bucket for client, falling back to the shared overflow

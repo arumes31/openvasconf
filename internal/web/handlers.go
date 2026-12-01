@@ -33,7 +33,7 @@ func (s *Server) loginPage(response http.ResponseWriter, request *http.Request) 
 
 func (s *Server) login(response http.ResponseWriter, request *http.Request) {
 	client := s.loginClient(request)
-	if !s.loginLimiter.allowed(client, time.Now()) {
+	if !s.loginLimiter.reserve(client, time.Now()) {
 		s.render(response, request, "login.html", pageData{
 			Title: "Operator login",
 			Error: "Too many login attempts. Wait before trying again.",
@@ -46,7 +46,6 @@ func (s *Server) login(response http.ResponseWriter, request *http.Request) {
 		request.PostForm.Get("password"),
 	)
 	if errors.Is(err, auth.ErrInvalidCredentials) {
-		s.loginLimiter.failure(client, time.Now())
 		s.render(response, request, "login.html", pageData{
 			Title: "Operator login",
 			Error: "Invalid username or password.",
