@@ -53,9 +53,7 @@ func newReportTestAppWithHookwise(t *testing.T, hookwise hookwiseManager) report
 	t.Cleanup(func() { _ = repository.Close() })
 
 	authenticator := auth.New(repository, time.Hour)
-	if _, err := authenticator.Bootstrap(context.Background(), testAdminPassword); err != nil {
-		t.Fatal(err)
-	}
+	seedTestAdmin(t, repository)
 	reportSync := &fakeReportSync{}
 	application, err := New(Options{
 		Repository: repository,

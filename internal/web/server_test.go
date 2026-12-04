@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"openvasconf/internal/auth"
 	"openvasconf/internal/gmp"
 	"openvasconf/internal/store"
@@ -25,6 +27,20 @@ import (
 )
 
 const testAdminPassword = "correct horse battery staple"
+
+// seedTestAdmin keeps the real bcrypt login and session flow in web tests,
+// without repeating production-cost password setup for every fresh fixture.
+// The auth package tests cover Bootstrap and password rotation separately.
+func seedTestAdmin(t *testing.T, repository *store.Store) {
+	t.Helper()
+	hash, err := bcrypt.GenerateFromPassword([]byte(testAdminPassword), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.CreateAdmin(t.Context(), hash); err != nil {
+		t.Fatal(err)
+	}
+}
 
 type fakeGreenbone struct {
 	options gmp.Options
@@ -70,9 +86,7 @@ func newTestWebAppWithUpdater(t *testing.T, updateManager updater.Manager) testW
 	t.Cleanup(func() { _ = repository.Close() })
 
 	authenticator := auth.New(repository, time.Hour)
-	if _, err := authenticator.Bootstrap(context.Background(), testAdminPassword); err != nil {
-		t.Fatal(err)
-	}
+	seedTestAdmin(t, repository)
 	options := gmp.Options{
 		Scanners:    []gmp.Option{{ID: "scanner-1", Name: "OpenVAS Default"}},
 		ScanConfigs: []gmp.Option{{ID: "config-1", Name: "Full and fast"}},
