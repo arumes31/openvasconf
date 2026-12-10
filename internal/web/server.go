@@ -3,7 +3,6 @@ package web
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"embed"
 	"html/template"
 	"log/slog"
@@ -32,6 +31,8 @@ type Repository interface {
 	Customer(ctx context.Context, customerID string) (customer.Customer, error)
 	Customers(ctx context.Context, includeDeleted bool) ([]customer.Customer, error)
 	CustomerKeys(ctx context.Context) ([]store.CustomerKey, error)
+	MCPTokenHash(ctx context.Context) (string, error)
+	SetMCPTokenHash(ctx context.Context, hash string) error
 	ListCustomers(ctx context.Context, query store.CustomerQuery) ([]customer.Customer, error)
 	CreateCustomer(ctx context.Context, value customer.Customer) error
 	UpdateCustomer(ctx context.Context, value customer.Customer) error
@@ -100,9 +101,8 @@ type Options struct {
 	// Export limits; zero values select the defaults (100k rows, 50MB).
 	ExportMaxRows  int
 	ExportMaxBytes int64
-	// MCPToken enables the /mcp endpoint and is its bearer token; empty
-	// disables MCP. MCPAllowWrite additionally offers the tools that change state.
-	MCPToken      string
+	// MCPAllowWrite offers the MCP tools that change state. The bearer token
+	// itself is generated on the MCP page and stored hashed.
 	MCPAllowWrite bool
 }
 
@@ -132,8 +132,6 @@ type Server struct {
 	usedImports         map[string]time.Time
 	healthMu            sync.Mutex
 	healthCache         *healthStrip
-	mcpEnabled          bool
-	mcpTokenHash        [sha256.Size]byte
 	mcpAllowWrite       bool
 	mcpLimiter          *loginLimiter
 }
@@ -241,8 +239,6 @@ func New(options Options) (*Server, error) {
 		exportMaxBytes:      exportMaxBytes,
 		loginLimiter:        newLoginLimiter(),
 		previewKey:          previewKey,
-		mcpEnabled:          options.MCPToken != "",
-		mcpTokenHash:        sha256.Sum256([]byte(options.MCPToken)),
 		mcpAllowWrite:       options.MCPAllowWrite,
 		mcpLimiter:          newLoginLimiter(),
 	}, nil
@@ -281,6 +277,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /updates/stack", s.requireAuth(http.HandlerFunc(s.updatesStack)))
 	mux.Handle("POST /updates/acknowledge", s.requireAuth(http.HandlerFunc(s.updatesAcknowledge)))
 	mux.Handle("GET /mcp-server", s.requireAuth(http.HandlerFunc(s.mcpPage)))
+	mux.Handle("POST /mcp-server/token", s.requireAuth(http.HandlerFunc(s.mcpTokenGenerate)))
+	mux.Handle("POST /mcp-server/token/revoke", s.requireAuth(http.HandlerFunc(s.mcpTokenRevoke)))
 	mux.Handle("POST /sync", s.requireAuth(http.HandlerFunc(s.synchronize)))
 	mux.Handle("POST /sync-selected", s.requireAuth(http.HandlerFunc(s.synchronizeSelected)))
 	mux.Handle("GET /export", s.requireAuth(http.HandlerFunc(s.exportConfiguration)))
@@ -312,9 +310,6 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /settings/hookwise/test", s.requireAuth(http.HandlerFunc(s.hookwiseSettingsTest)))
 	mux.Handle("POST /settings/hookwise/retry", s.requireAuth(http.HandlerFunc(s.hookwiseRetry)))
 
-	if !s.mcpEnabled {
-		return s.securityHeaders(s.csrf(mux))
-	}
 	// MCP clients authenticate with a bearer token, not the browser session, so
 	// the endpoint sits outside the CSRF and session middleware.
 	root := http.NewServeMux()

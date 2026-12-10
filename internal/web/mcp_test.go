@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -46,11 +47,15 @@ func newMCPTestApp(t *testing.T, token string, allowWrite bool) *mcpTestApp {
 		}},
 		Syncer:        syncer,
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
-		MCPToken:      token,
 		MCPAllowWrite: allowWrite,
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if token != "" {
+		if err := repository.SetMCPTokenHash(context.Background(), mcpTokenHash(token)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	server := httptest.NewServer(application.Handler())
 	t.Cleanup(server.Close)
@@ -124,9 +129,8 @@ func (a *mcpTestApp) ok(name string, arguments map[string]any) map[string]any {
 func TestMCPDisabledWithoutToken(t *testing.T) {
 	app := newMCPTestApp(t, "", true)
 	reply := app.post(nil, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "ping"})
-	// Without a token the route does not exist and the browser CSRF check answers.
-	if reply.Status != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403", reply.Status)
+	if reply.Status != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", reply.Status)
 	}
 }
 
@@ -352,5 +356,34 @@ func TestMCPPageListsTools(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("MCP page is missing %q", want)
 		}
+	}
+
+	// A generated token is shown once, works at once, and stops working when revoked.
+	body = readBody(t, postForm(t, app, "/mcp-server/token", nil))
+	match := regexp.MustCompile(`<code>([0-9a-f]{64})</code>`).FindStringSubmatch(body)
+	if len(match) != 2 {
+		t.Fatalf("generated token missing: %s", body)
+	}
+	ping := func() int {
+		request, err := http.NewRequest(http.MethodPost, app.server.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer "+match[1])
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = response.Body.Close()
+		return response.StatusCode
+	}
+	if status := ping(); status != http.StatusOK {
+		t.Errorf("ping with generated token = %d, want 200", status)
+	}
+	if body := readBody(t, postForm(t, app, "/mcp-server/token/revoke", nil)); strings.Contains(body, match[1]) {
+		t.Error("token is shown again after the first page")
+	}
+	if status := ping(); status != http.StatusNotFound {
+		t.Errorf("ping after revoke = %d, want 404", status)
 	}
 }

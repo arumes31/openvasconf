@@ -505,8 +505,6 @@ Duration values use Go syntax such as `30s`, `1m`, or `12h`.
 | `OPENVASCONF_TRUST_PROXY_TLS` | `false` (`true` in the deployment Compose file) | Trust `X-Forwarded-Proto: https` when deciding whether cookies are secure and whether to send HSTS. |
 | `OPENVASCONF_TRUST_PROXY_CLIENT_IP` | `false` (`true` in the deployment Compose file) | Key login rate limiting on the rightmost `X-Forwarded-For` address appended by the reverse proxy instead of the TCP peer. |
 | `OPENVASCONF_HOOKWISE_ALLOW_INSECURE_HTTP` | `false` | Permit a plain `http://` Hookwise endpoint. The bearer token and finding details then cross the network unencrypted. |
-| `OPENVASCONF_MCP_TOKEN_FILE` | none | Preferred file containing the bearer token of the [MCP endpoint](#mcp-server); at least 32 characters. MCP is disabled when no token is set. For the deployment Compose file, set it to the host path of the token file; it is mounted as a secret. |
-| `OPENVASCONF_MCP_TOKEN` | empty | Direct MCP token. The deployment Compose file does not pass it through, so the token stays out of the container environment. |
 | `OPENVASCONF_MCP_ALLOW_WRITE` | `false` | Also offer the MCP tools that change state. |
 | `OPENVASCONF_REPORT_SYNC_INTERVAL` | `2m` | Completed-report discovery and import interval. |
 | `OPENVASCONF_REPORT_FETCH_TIMEOUT` | `5m` | Maximum idle time while fetching a report from GMP. |
@@ -987,23 +985,21 @@ processing failures.
 [Model Context Protocol](https://modelcontextprotocol.io). The endpoint is
 `POST /mcp` on the normal listen address (Streamable HTTP, stateless, tools
 only) and speaks protocol revisions `2026-07-28`, `2025-11-25`, and
-`2025-06-18`. It is disabled until a token is configured.
+`2025-06-18`. It is disabled until a token is generated.
 
-```bash
-openssl rand -hex 32 > secrets/mcp_token
-# The container user (UID 1001) must read the file; your group keeps access.
-chmod 640 secrets/mcp_token && sudo chown 1001:"$(id -g)" secrets/mcp_token
-export OPENVASCONF_MCP_TOKEN_FILE="$PWD/secrets/mcp_token"
-export OPENVASCONF_MCP_ALLOW_WRITE=false   # true also offers the tools that change state
-docker compose -f deploy/greenbone-compose.yaml up -d openvasconf
-```
+Open the **MCP** page in the web UI and select **Generate token**. The token is
+shown once; only its SHA-256 hash is stored. **Replace token** issues a new one
+and invalidates the old one at once, and **Revoke token** disables the endpoint.
+Both actions are recorded in the audit trail. Set
+`OPENVASCONF_MCP_ALLOW_WRITE=true` in the environment to also offer the tools
+that change state.
 
 Register it in an MCP client as an HTTP server with a bearer header, for
 example:
 
 ```bash
 claude mcp add --transport http openvasconf http://127.0.0.1:8080/mcp \
-  --header "Authorization: Bearer $(cat secrets/mcp_token)"
+  --header "Authorization: Bearer <token from the MCP page>"
 ```
 
 | Group | Tools |
@@ -1011,8 +1007,8 @@ claude mcp add --transport http openvasconf http://127.0.0.1:8080/mcp \
 | Read-only (always offered) | `get_status`, `list_customers`, `get_customer`, `get_customer_history`, `get_customer_drift`, `preview_network_plan`, `list_options`, `list_operations`, `list_reports`, `get_report`, `compare_reports`, `list_findings`, `list_scan_alerts`, `list_audit_events`, `get_settings`, `get_updates_status`, `export_configuration`, `test_greenbone_connection`, `preview_customer`, `preview_import` |
 | Changes (`OPENVASCONF_MCP_ALLOW_WRITE=true`) | `sync_customers`, `refresh_reports`, `apply_customer`, `clone_customer`, `delete_customer`, `randomize_schedule`, `start_scan`, `stop_scan`, `annotate_finding`, `set_finding_state`, `acknowledge_scan_alert`, `retry_ticket`, `retry_failed_tickets`, `force_recreate_ticket`, `test_hookwise_connection`, `update_settings`, `apply_import`, `check_updates`, `refresh_feed`, `upgrade_stack`, `acknowledge_update`, `set_update_policy` |
 
-The **MCP** page in the web UI shows whether the endpoint is enabled, its URL,
-and which tools are currently offered.
+The **MCP** page also shows whether the endpoint is enabled, its URL, and which
+tools are currently offered.
 
 The tools call the same handlers as the web UI, so validation, ownership checks,
 and the reviewed two-step flow are identical: `preview_customer` returns a

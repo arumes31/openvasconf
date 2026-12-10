@@ -126,15 +126,10 @@ func run(logger *slog.Logger) error {
 		TrustProxyClientIP:  cfg.TrustProxyClientIP,
 		ExportMaxRows:       cfg.ExportMaxRows,
 		ExportMaxBytes:      cfg.ExportMaxBytes,
-		MCPToken:            cfg.MCPToken,
 		MCPAllowWrite:       cfg.MCPAllowWrite,
 	})
 	if err != nil {
 		return fmt.Errorf("creating web server: %w", err)
-	}
-
-	if cfg.MCPToken != "" {
-		logger.Info("mcp endpoint enabled", "path", "/mcp", "write_tools", cfg.MCPAllowWrite)
 	}
 
 	server := &http.Server{
