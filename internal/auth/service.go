@@ -99,7 +99,8 @@ func (s *Service) Login(ctx context.Context, username, password string) (string,
 		return "", time.Time{}, err
 	}
 	// Best effort: expired rows are already rejected, this only stops them piling up.
-	_ = s.store.DeleteExpiredSessions(ctx, s.now())
+	// The store compares timestamp text, so use a whole second safely in the past.
+	_ = s.store.DeleteExpiredSessions(ctx, s.now().Add(-time.Second).Truncate(time.Second))
 	expiresAt := s.now().Add(s.lifetime)
 	if err := s.store.CreateSession(ctx, tokenHash(token), expiresAt); err != nil {
 		return "", time.Time{}, err

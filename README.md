@@ -990,7 +990,9 @@ only) and speaks protocol revisions `2026-07-28`, `2025-11-25`, and
 `2025-06-18`. It is disabled until a token is configured.
 
 ```bash
-(umask 077 && openssl rand -hex 32 > secrets/mcp_token)
+openssl rand -hex 32 > secrets/mcp_token
+# The container user (UID 1001) must read the file; your group keeps access.
+chmod 640 secrets/mcp_token && sudo chown 1001:"$(id -g)" secrets/mcp_token
 export OPENVASCONF_MCP_TOKEN_FILE="$PWD/secrets/mcp_token"
 export OPENVASCONF_MCP_ALLOW_WRITE=false   # true also offers the tools that change state
 docker compose -f deploy/greenbone-compose.yaml up -d openvasconf

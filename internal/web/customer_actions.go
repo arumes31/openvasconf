@@ -120,7 +120,7 @@ func (s *Server) customerClone(response http.ResponseWriter, request *http.Reque
 	}
 	err = s.repository.CreateCustomer(request.Context(), clone)
 	if errors.Is(err, store.ErrNameConflict) {
-		http.Error(response, fmt.Sprintf("a customer named %q already exists; rename it before cloning again", clone.Name), http.StatusConflict)
+		http.Error(response, fmt.Sprintf("the clone name %q or its Greenbone-safe name is already taken, possibly by a deleted customer; rename the source before cloning again", clone.Name), http.StatusConflict)
 		return
 	}
 	if err != nil {

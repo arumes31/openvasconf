@@ -31,6 +31,7 @@ type Repository interface {
 	AddAuditEvent(ctx context.Context, event store.AuditEvent) error
 	Customer(ctx context.Context, customerID string) (customer.Customer, error)
 	Customers(ctx context.Context, includeDeleted bool) ([]customer.Customer, error)
+	CustomerKeys(ctx context.Context) ([]store.CustomerKey, error)
 	ListCustomers(ctx context.Context, query store.CustomerQuery) ([]customer.Customer, error)
 	CreateCustomer(ctx context.Context, value customer.Customer) error
 	UpdateCustomer(ctx context.Context, value customer.Customer) error

@@ -68,18 +68,19 @@ func (s *Server) importPreview(response http.ResponseWriter, request *http.Reque
 		return
 	}
 	// Deleted customers keep their id and name, and import does not restore them.
-	existing, err := s.repository.Customers(request.Context(), true)
+	existing, err := s.repository.CustomerKeys(request.Context())
 	if err != nil {
 		s.internalError(response, err)
 		return
 	}
 	byID := make(map[string]struct{}, len(existing))
 	byName := make(map[string]string, len(existing))
-	deleted := make(map[string]struct{})
+	deletedIDs := make(map[string]struct{})
+	deletedNames := make(map[string]struct{})
 	for _, value := range existing {
-		if value.DeletedAt != nil {
-			deleted[value.ID] = struct{}{}
-			deleted[strings.ToLower(value.Name)] = struct{}{}
+		if value.Deleted {
+			deletedIDs[value.ID] = struct{}{}
+			deletedNames[strings.ToLower(value.Name)] = struct{}{}
 			continue
 		}
 		byID[value.ID] = struct{}{}
@@ -88,8 +89,8 @@ func (s *Server) importPreview(response http.ResponseWriter, request *http.Reque
 	preview := &importPreview{Customers: len(document.Customers)}
 	for index, value := range document.Customers {
 		preview.Networks += len(value.Networks)
-		_, deletedID := deleted[value.ID]
-		_, deletedName := deleted[strings.ToLower(value.Name)]
+		_, deletedID := deletedIDs[value.ID]
+		_, deletedName := deletedNames[strings.ToLower(value.Name)]
 		if deletedID || deletedName {
 			s.renderImportError(response, request, fmt.Errorf("customer %q conflicts with a deleted customer, which keeps its id and name; rename the imported customer and clear its id", value.Name))
 			return
@@ -237,13 +238,23 @@ func (s *Server) verifyImport(token string, destination *importEnvelope) error {
 func (s *Server) consumeImport(token string, expiresAt time.Time) bool {
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
+	// Checked again under the lock: an expired record is pruned below, so an
+	// expired token must not get past this point.
 	now := time.Now()
+	if now.After(expiresAt) {
+		return false
+	}
 	for used, expiry := range s.usedImports {
 		if now.After(expiry) {
 			delete(s.usedImports, used)
 		}
 	}
-	key := token[strings.LastIndexByte(token, '.')+1:]
+	// Keyed by the decoded signature, so another spelling of the same token cannot replay it.
+	signature, err := signedTokenEncoding.DecodeString(token[strings.LastIndexByte(token, '.')+1:])
+	if err != nil {
+		return false
+	}
+	key := string(signature)
 	if _, used := s.usedImports[key]; used {
 		return false
 	}

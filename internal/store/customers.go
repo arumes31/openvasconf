@@ -162,6 +162,33 @@ func (s *Store) Customers(ctx context.Context, includeDeleted bool) ([]customer.
 	return s.ListCustomers(ctx, CustomerQuery{IncludeDeleted: includeDeleted})
 }
 
+// CustomerKey identifies one customer row, deleted or not.
+type CustomerKey struct {
+	ID, Name string
+	Deleted  bool
+}
+
+// CustomerKeys lists every customer row without the paging limit of ListCustomers.
+func (s *Store) CustomerKeys(ctx context.Context) ([]CustomerKey, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id, name, deleted_at IS NOT NULL FROM customers")
+	if err != nil {
+		return nil, fmt.Errorf("querying customer keys: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var keys []CustomerKey
+	for rows.Next() {
+		var key CustomerKey
+		if err := rows.Scan(&key.ID, &key.Name, &key.Deleted); err != nil {
+			return nil, fmt.Errorf("scanning customer key: %w", err)
+		}
+		keys = append(keys, key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading customer keys: %w", err)
+	}
+	return keys, nil
+}
+
 func (s *Store) ListCustomers(
 	ctx context.Context,
 	filter CustomerQuery,
