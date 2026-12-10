@@ -1062,6 +1062,10 @@ like logins, and request bodies are limited to 1 MiB. Tool results larger than
   `OPENVASCONF_SECURE_COOKIES=true` to force `Secure` cookies regardless, and
   consider enabling HSTS (with your own `includeSubDomains`/preload policy) on
   the proxy as well.
+- The MCP bearer token is as powerful as the admin password. Reach `/mcp` only
+  over loopback or through the HTTPS proxy, never over plain HTTP on a network.
+- The database file is set to mode `0600` at startup; it is not encrypted, so
+  keep the data volume and backups on encrypted storage.
 - Set `OPENVASCONF_TRUST_PROXY_TLS` and `OPENVASCONF_TRUST_PROXY_CLIENT_IP` to
   `false` if the port is ever published beyond host loopback without a proxy
   that overwrites these headers; never trust a client-supplied header directly.

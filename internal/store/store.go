@@ -140,6 +140,11 @@ func Open(ctx context.Context, path, timezone string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	// Best effort: keep the database private even in a shared directory. The
+	// WAL files may not exist yet and some volumes do not support modes.
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		_ = os.Chmod(path+suffix, 0o600)
+	}
 	if err := store.bootstrapSettings(ctx, timezone); err != nil {
 		_ = db.Close()
 		return nil, err
