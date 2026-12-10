@@ -143,6 +143,14 @@ func TestMCPTransportGuards(t *testing.T) {
 	if reply := app.post(nil, ping); reply.Status != http.StatusOK || reply.Error != nil {
 		t.Fatalf("ping = %+v", reply)
 	}
+	trailing, err := http.NewRequest(http.MethodPost, app.server.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"} {}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	trailing.Header.Set("Authorization", "Bearer "+testMCPToken)
+	if response, err := http.DefaultClient.Do(trailing); err != nil || response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("trailing data = %v, %v; want 400", response, err)
+	}
 	if reply := app.post(nil, map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"}); reply.Status != http.StatusAccepted {
 		t.Fatalf("notification status = %d, want 202", reply.Status)
 	}
@@ -313,7 +321,7 @@ func TestMCPSettingsNeverExposeTokenCipher(t *testing.T) {
 		t.Fatal(err)
 	}
 	text, failed := app.call("get_settings", nil)
-	if failed || strings.Contains(text, "secret-cipher-text") || !strings.Contains(text, "hookwise.example") {
+	if failed || strings.Contains(text, "secret-cipher-text") || strings.Contains(text, "hookwise.example") {
 		t.Fatalf("get_settings = %s (failed=%v)", text, failed)
 	}
 

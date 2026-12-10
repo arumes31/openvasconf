@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -103,7 +104,15 @@ func (s *Server) mcp(response http.ResponseWriter, request *http.Request) {
 
 	var message rpcRequest
 	request.Body = http.MaxBytesReader(response, request.Body, 1<<20)
-	if err := json.NewDecoder(request.Body).Decode(&message); err != nil || message.Method == "" {
+	decoder := json.NewDecoder(request.Body)
+	err := decoder.Decode(&message)
+	if err == nil {
+		// Exactly one message: trailing data is rejected before any tool runs.
+		if _, trailing := decoder.Token(); trailing != io.EOF {
+			err = errors.New("trailing data")
+		}
+	}
+	if err != nil || message.Method == "" {
 		writeRPC(response, http.StatusBadRequest, nil, nil, &rpcError{Code: rpcParseError, Message: "invalid JSON-RPC message"})
 		return
 	}
@@ -250,7 +259,11 @@ func (s *Server) mcpCall(request *http.Request, name string, args mcpArgs) (map[
 		s.logger.Info("mcp tool call", "tool", name, "outcome", outcome)
 		// The customer goes into the detail: the column is a foreign key and the
 		// argument is unverified.
-		if auditErr := s.repository.AddAuditEvent(ctx, store.AuditEvent{
+		// The tool may already have acted, so the record must not depend on the
+		// client still being connected.
+		auditCtx, cancelAudit := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancelAudit()
+		if auditErr := s.repository.AddAuditEvent(auditCtx, store.AuditEvent{
 			Action:       "mcp_call",
 			ResourceKind: "mcp",
 			ResourceName: name,
@@ -266,14 +279,15 @@ func (s *Server) mcpCall(request *http.Request, name string, args mcpArgs) (map[
 			text = plain
 		} else {
 			var encoded []byte
-			if encoded, err = json.Marshal(value); err == nil && len(encoded) > mcpMaxResultBytes {
-				err = errors.New("result too large; narrow the filters or request a smaller page")
-			}
+			encoded, err = json.Marshal(value)
 			text = string(encoded)
 		}
 	}
 	if err != nil {
 		text = err.Error()
+	}
+	if len(text) > mcpMaxResultBytes {
+		text, err = "result too large; narrow the filters or request a smaller page", errors.New("result too large")
 	}
 	return map[string]any{
 		"content": []map[string]any{{"type": "text", "text": text}},

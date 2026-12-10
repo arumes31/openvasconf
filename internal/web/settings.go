@@ -115,22 +115,29 @@ func (s *Server) settingsUpdate(response http.ResponseWriter, request *http.Requ
 		s.renderSettingsError(response, request, settings, gmp.Options{}, err)
 		return
 	}
-	settings.Scanner, err = selectedOption(options.Scanners, request.PostForm.Get("scanner_id"))
-	if err != nil {
-		s.renderSettingsError(response, request, settings, options, err)
-		return
+	// A field that is absent from the form keeps its stored value; the browser
+	// form always sends all of them, MCP callers send only what they change.
+	for _, selection := range []struct {
+		field   string
+		choices []gmp.Option
+		target  *customer.Selection
+	}{
+		{"scanner_id", options.Scanners, &settings.Scanner},
+		{"scan_config_id", options.ScanConfigs, &settings.ScanConfig},
+		{"port_list_id", options.PortLists, &settings.PortList},
+	} {
+		if !request.PostForm.Has(selection.field) {
+			continue
+		}
+		*selection.target, err = selectedOption(selection.choices, request.PostForm.Get(selection.field))
+		if err != nil {
+			s.renderSettingsError(response, request, settings, options, err)
+			return
+		}
 	}
-	settings.ScanConfig, err = selectedOption(options.ScanConfigs, request.PostForm.Get("scan_config_id"))
-	if err != nil {
-		s.renderSettingsError(response, request, settings, options, err)
-		return
+	if request.PostForm.Has("timezone") {
+		settings.Timezone = request.PostForm.Get("timezone")
 	}
-	settings.PortList, err = selectedOption(options.PortLists, request.PostForm.Get("port_list_id"))
-	if err != nil {
-		s.renderSettingsError(response, request, settings, options, err)
-		return
-	}
-	settings.Timezone = request.PostForm.Get("timezone")
 	if _, err := time.LoadLocation(settings.Timezone); err != nil {
 		s.renderSettingsError(
 			response,

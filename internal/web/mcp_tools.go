@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"mime/multipart"
+	"net/http"
 	"path"
 	"strings"
 	"time"
@@ -317,13 +318,13 @@ var mcpTools = []mcpTool{
 	},
 	{
 		name:        "get_settings",
-		description: "Global defaults (scanner, scan configuration, port list, timezone, schedule policy, SLA), the update policy, and ticket-delivery statistics. Secrets are never included.",
+		description: "Global defaults (scanner, scan configuration, port list, timezone, schedule policy, SLA), the update policy, and ticket-delivery statistics. The Hookwise endpoint and token are never included.",
 		call: func(ctx context.Context, s *Server, _ mcpArgs) (any, error) {
 			settings, err := s.repository.Settings(ctx)
 			if err != nil {
 				return nil, err
 			}
-			settings.Hookwise.TokenCipher = ""
+			settings.Hookwise.TokenCipher, settings.Hookwise.Endpoint = "", ""
 			policy, err := s.repository.UpdatePolicy(ctx)
 			if err != nil {
 				return nil, err
@@ -367,10 +368,15 @@ var mcpTools = []mcpTool{
 		call: func(ctx context.Context, s *Server, args mcpArgs) (any, error) {
 			handler := (*Server).customerPreviewNew
 			if customerID := args.text("customer_id"); customerID != "" {
-				handler = (*Server).customerPreviewExisting
 				existing, err := s.mcpCustomer(ctx, customerID)
 				if err != nil {
 					return nil, err
+				}
+				// Preview against this same loaded customer, so the token's revision
+				// matches the fields merged below and a concurrent change is rejected
+				// by apply_customer.
+				handler = func(s *Server, response http.ResponseWriter, request *http.Request) {
+					s.customerPreview(response, request, &existing)
 				}
 				// The form replaces every field, so omitted ones keep their value.
 				form := formFromCustomer(existing)
@@ -609,18 +615,6 @@ var mcpTools = []mcpTool{
 		write:       true,
 		destructive: true,
 		call: func(ctx context.Context, s *Server, args mcpArgs) (any, error) {
-			settings, err := s.repository.Settings(ctx)
-			if err != nil {
-				return nil, err
-			}
-			for key, current := range map[string]string{
-				"scanner_id": settings.Scanner.ID, "scan_config_id": settings.ScanConfig.ID,
-				"port_list_id": settings.PortList.ID, "timezone": settings.Timezone,
-			} {
-				if _, given := args[key]; !given {
-					args[key] = current
-				}
-			}
 			if weekdays, given := args["schedule_weekdays"]; given {
 				args["schedule_weekday"] = weekdays
 				delete(args, "schedule_weekdays")
