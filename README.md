@@ -69,6 +69,7 @@ weekly schedule in Greenbone, then keeps them in sync. The full rules are in
 - [Configuration reference](#configuration-reference)
 - [Operations](#operations)
 - [Hookwise ticket integration](#hookwise-ticket-integration)
+- [MCP server](#mcp-server)
 - [Security](#security)
 - [Backup, restore, and upgrades](#backup-restore-and-upgrades)
 - [Troubleshooting](#troubleshooting)
@@ -502,6 +503,9 @@ Duration values use Go syntax such as `30s`, `1m`, or `12h`.
 | `OPENVASCONF_TRUST_PROXY_TLS` | `false` (`true` in the deployment Compose file) | Trust `X-Forwarded-Proto: https` when deciding whether cookies are secure and whether to send HSTS. |
 | `OPENVASCONF_TRUST_PROXY_CLIENT_IP` | `false` (`true` in the deployment Compose file) | Key login rate limiting on the rightmost `X-Forwarded-For` address appended by the reverse proxy instead of the TCP peer. |
 | `OPENVASCONF_HOOKWISE_ALLOW_INSECURE_HTTP` | `false` | Permit a plain `http://` Hookwise endpoint. The bearer token and finding details then cross the network unencrypted. |
+| `OPENVASCONF_MCP_TOKEN_FILE` | none | Preferred file containing the bearer token of the [MCP endpoint](#mcp-server); at least 32 characters. MCP is disabled when no token is set. |
+| `OPENVASCONF_MCP_TOKEN` | empty | Direct MCP token; the deployment Compose file passes it through from the shell or `.env`. |
+| `OPENVASCONF_MCP_ALLOW_WRITE` | `false` | Also offer the MCP tools that change state. |
 | `OPENVASCONF_REPORT_SYNC_INTERVAL` | `2m` | Completed-report discovery and import interval. |
 | `OPENVASCONF_REPORT_FETCH_TIMEOUT` | `5m` | Maximum idle time while fetching a report from GMP. |
 | `OPENVASCONF_REPORT_MAX_XML_BYTES` | `67108864` | Maximum accepted report XML size in bytes. |
@@ -975,6 +979,57 @@ processing failures.
 | Duplicate tickets appear | Keep the JSON summary mapping and Hookwise prefix stable; verify Hookwise can still query the original open ticket. |
 | Stored token becomes undecryptable after restart | Restore the matching encryption key or enter the Hookwise token again under the new key and save. |
 
+## MCP server
+
+`openvasconf` can expose its functions to AI agents through the
+[Model Context Protocol](https://modelcontextprotocol.io). The endpoint is
+`POST /mcp` on the normal listen address (Streamable HTTP, stateless, tools
+only) and speaks protocol revisions `2026-07-28`, `2025-11-25`, and
+`2025-06-18`. It is disabled until a token is configured.
+
+```bash
+export OPENVASCONF_MCP_TOKEN="$(openssl rand -hex 32)"
+export OPENVASCONF_MCP_ALLOW_WRITE=false   # true also offers the tools that change state
+docker compose -f deploy/greenbone-compose.yaml up -d openvasconf
+```
+
+Register it in an MCP client as an HTTP server with a bearer header, for
+example:
+
+```bash
+claude mcp add --transport http openvasconf http://127.0.0.1:8080/mcp \
+  --header "Authorization: Bearer $OPENVASCONF_MCP_TOKEN"
+```
+
+| Group | Tools |
+|---|---|
+| Read-only (always offered) | `get_status`, `list_customers`, `get_customer`, `get_customer_history`, `get_customer_drift`, `preview_network_plan`, `list_options`, `list_operations`, `list_reports`, `get_report`, `compare_reports`, `list_findings`, `list_scan_alerts`, `list_audit_events`, `get_settings`, `get_updates_status`, `export_configuration`, `test_greenbone_connection`, `preview_customer`, `preview_import` |
+| Changes (`OPENVASCONF_MCP_ALLOW_WRITE=true`) | `sync_customers`, `refresh_reports`, `apply_customer`, `clone_customer`, `delete_customer`, `randomize_schedule`, `start_scan`, `stop_scan`, `annotate_finding`, `set_finding_state`, `acknowledge_scan_alert`, `retry_ticket`, `retry_failed_tickets`, `force_recreate_ticket`, `test_hookwise_connection`, `update_settings`, `apply_import`, `check_updates`, `refresh_feed`, `upgrade_stack`, `acknowledge_update`, `set_update_policy` |
+
+The tools call the same handlers as the web UI, so validation, ownership checks,
+and the reviewed two-step flow are identical: `preview_customer` returns a
+signed token that `apply_customer` must present within 15 minutes, and
+`preview_import`/`apply_import` work the same way. `delete_customer` requires
+the customer's exact name as confirmation. Every call of a changing tool is
+written to the audit log with action `mcp_call`.
+
+Not available through MCP: the Hookwise endpoint, token, and encryption key,
+the admin password and sessions, raw GMP commands, and anything on the updater
+beyond its fixed operations.
+
+> [!WARNING]
+> Read tools send customer scope and findings to whichever model the MCP client
+> uses. Finding and report text comes from scanned hosts and can contain text
+> written to steer an agent (prompt injection); with write tools enabled, such
+> text could cause real changes. Keep `OPENVASCONF_MCP_ALLOW_WRITE=false`
+> unless an operator reviews each tool call, and keep the endpoint on loopback
+> or behind an authenticated HTTPS proxy.
+
+The token must contain at least 32 characters. Requests carrying an `Origin`
+header from another host are refused, wrong tokens are rate limited per client
+like logins, and request bodies are limited to 1 MiB. Tool results larger than
+512 KiB are refused; narrow the filters or page instead.
+
 ## Security
 
 - The application has one fixed username, `admin`; it has no RBAC or customer
@@ -1172,7 +1227,7 @@ node scripts/check-npm-licenses.mjs
 | `internal/report` | Scan report synchronization, normalization, fingerprinting, and PDF export |
 | `internal/store` | SQLite migrations, persistence, history, and ownership mappings |
 | `internal/updater` | Update protocol, scheduler, state machine, Compose allowlist, backup, and rollback |
-| `internal/web` | HTTP routes, security middleware, templates, and static assets |
+| `internal/web` | HTTP routes, security middleware, templates, static assets, and the MCP endpoint |
 | `deploy` | Single-file Greenbone and `openvasconf` test deployment |
 | `.github/workflows` | CI, security, supply-chain, publication, and scheduled checks |
 
@@ -1274,6 +1329,8 @@ The workflows never use Greenbone credentials or contact a live GMP socket.
 - Import/export carries desired configuration, not secrets, ownership history,
   scan reports, or complete disaster-recovery state.
 - The JSON routes support the web interface and are not a stable public API.
+- The MCP endpoint has one shared token with no per-tool scopes, and offers
+  tools only (no resources, prompts, or server-initiated messages).
 - Greenbone remains the scanner and the authoritative raw-report source;
   `openvasconf` stores normalized report snapshots only, not raw report XML.
 - Greenbone's Community Container deployment is a test environment, not a

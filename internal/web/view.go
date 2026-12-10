@@ -151,6 +151,10 @@ func (s *Server) render(
 	name string,
 	data pageData,
 ) {
+	if capture, ok := request.Context().Value(captureContextKey).(*pageCapture); ok {
+		capture.data = &data
+		return
+	}
 	data.CSRFToken = csrfToken(request)
 	if data.Authenticated && data.Health == nil {
 		strip := s.health(request.Context())

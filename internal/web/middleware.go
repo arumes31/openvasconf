@@ -23,7 +23,10 @@ const (
 
 type contextKey int
 
-const csrfContextKey contextKey = iota + 1
+const (
+	csrfContextKey contextKey = iota + 1
+	captureContextKey
+)
 
 func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
