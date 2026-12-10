@@ -26,6 +26,7 @@ type Store interface {
 	SessionActive(ctx context.Context, tokenHash string, now time.Time, idleTimeout time.Duration) (bool, error)
 	DeleteSession(ctx context.Context, tokenHash string) error
 	DeleteAllSessions(ctx context.Context) error
+	DeleteExpiredSessions(ctx context.Context, now time.Time) error
 }
 
 type Service struct {
@@ -97,6 +98,9 @@ func (s *Service) Login(ctx context.Context, username, password string) (string,
 	if err != nil {
 		return "", time.Time{}, err
 	}
+	// Best effort: expired rows are already rejected, this only stops them piling up.
+	// The store compares timestamp text, so use a whole second safely in the past.
+	_ = s.store.DeleteExpiredSessions(ctx, s.now().Add(-time.Second).Truncate(time.Second))
 	expiresAt := s.now().Add(s.lifetime)
 	if err := s.store.CreateSession(ctx, tokenHash(token), expiresAt); err != nil {
 		return "", time.Time{}, err

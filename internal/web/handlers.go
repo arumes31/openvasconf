@@ -35,6 +35,8 @@ func (s *Server) login(response http.ResponseWriter, request *http.Request) {
 	client := s.loginClient(request)
 	reservedAt := time.Now()
 	if !s.loginLimiter.reserve(client, reservedAt) {
+		s.logger.Warn("login rate limited")
+		response.WriteHeader(http.StatusTooManyRequests)
 		s.render(response, request, "login.html", pageData{
 			Title: "Operator login",
 			Error: "Too many login attempts. Wait before trying again.",
@@ -47,6 +49,8 @@ func (s *Server) login(response http.ResponseWriter, request *http.Request) {
 		request.PostForm.Get("password"),
 	)
 	if errors.Is(err, auth.ErrInvalidCredentials) {
+		s.logger.Warn("login failed")
+		response.WriteHeader(http.StatusUnauthorized)
 		s.render(response, request, "login.html", pageData{
 			Title: "Operator login",
 			Error: "Invalid username or password.",

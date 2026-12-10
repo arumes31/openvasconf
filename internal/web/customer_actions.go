@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"openvasconf/internal/customer"
 	"openvasconf/internal/id"
@@ -92,7 +93,13 @@ func (s *Server) customerClone(response http.ResponseWriter, request *http.Reque
 		s.internalError(response, err)
 		return
 	}
-	clone.Name = strings.TrimSpace(source.Name + " copy")
+	// Names hold at most 100 bytes; shorten the source so the suffix still fits.
+	base := source.Name
+	for len(base) > 95 {
+		_, size := utf8.DecodeLastRuneInString(base)
+		base = base[:len(base)-size]
+	}
+	clone.Name = strings.TrimSpace(base) + " copy"
 	clone.SafeName = networkplan.SafeName(clone.Name)
 	clone.ScheduleWeekday, clone.ScheduleMinute, err = customer.RandomScheduleWithPolicy(nil, settings.SchedulePolicy)
 	if err != nil {
@@ -111,7 +118,12 @@ func (s *Server) customerClone(response http.ResponseWriter, request *http.Reque
 			Prefix: sourceNetwork.Prefix, Class: sourceNetwork.Class,
 		})
 	}
-	if err := s.repository.CreateCustomer(request.Context(), clone); err != nil {
+	err = s.repository.CreateCustomer(request.Context(), clone)
+	if errors.Is(err, store.ErrNameConflict) {
+		http.Error(response, fmt.Sprintf("the clone name %q or its Greenbone-safe name is already taken, possibly by a deleted customer; rename the source before cloning again", clone.Name), http.StatusConflict)
+		return
+	}
+	if err != nil {
 		s.internalError(response, fmt.Errorf("cloning customer: %w", err))
 		return
 	}

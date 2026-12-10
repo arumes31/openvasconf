@@ -18,7 +18,7 @@ const (
 	csrfCookieName        = "openvasconf_csrf"
 	contentSecurityPolicy = "default-src 'self'; img-src 'self' data:; " +
 		"style-src 'self'; script-src 'self'; base-uri 'none'; " +
-		"form-action 'self'; frame-ancestors 'none'"
+		"form-action 'self'; frame-ancestors 'none'; object-src 'none'"
 )
 
 type contextKey int

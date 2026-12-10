@@ -304,7 +304,8 @@ func (s *Store) CurrentFindingMetrics(ctx context.Context) (FindingMetrics, erro
 			           WHEN severity >= 4 THEN cfg.sla_medium_days
 			           ELSE cfg.sla_low_days END
 			  END THEN 1 ELSE 0 END), 0)
-		FROM finding_states CROSS JOIN settings cfg ON cfg.singleton = 1`).Scan(
+		FROM finding_states CROSS JOIN settings cfg ON cfg.singleton = 1
+		WHERE customer_id IN (SELECT id FROM customers WHERE deleted_at IS NULL)`).Scan(
 		&result.ActiveHighCritical,
 		&result.Suppressed,
 		&result.TicketQueued,

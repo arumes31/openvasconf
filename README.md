@@ -436,7 +436,9 @@ limits:
 - unknown JSON fields are rejected.
 
 Existing customers match by ID, or by case-insensitive name when the imported ID
-is empty. Omitted customers are never deleted. Import is not a restore of deleted
+is empty. Omitted customers are never deleted. The preview rejects a customer
+whose ID or name belongs to a deleted customer, and a confirmed preview can be
+applied only once. Import is not a restore of deleted
 local rows and does not include credentials, sessions, history, ownership
 mappings, or Greenbone reports.
 
@@ -503,8 +505,8 @@ Duration values use Go syntax such as `30s`, `1m`, or `12h`.
 | `OPENVASCONF_TRUST_PROXY_TLS` | `false` (`true` in the deployment Compose file) | Trust `X-Forwarded-Proto: https` when deciding whether cookies are secure and whether to send HSTS. |
 | `OPENVASCONF_TRUST_PROXY_CLIENT_IP` | `false` (`true` in the deployment Compose file) | Key login rate limiting on the rightmost `X-Forwarded-For` address appended by the reverse proxy instead of the TCP peer. |
 | `OPENVASCONF_HOOKWISE_ALLOW_INSECURE_HTTP` | `false` | Permit a plain `http://` Hookwise endpoint. The bearer token and finding details then cross the network unencrypted. |
-| `OPENVASCONF_MCP_TOKEN_FILE` | none | Preferred file containing the bearer token of the [MCP endpoint](#mcp-server); at least 32 characters. MCP is disabled when no token is set. |
-| `OPENVASCONF_MCP_TOKEN` | empty | Direct MCP token; the deployment Compose file passes it through from the shell or `.env`. |
+| `OPENVASCONF_MCP_TOKEN_FILE` | none | Preferred file containing the bearer token of the [MCP endpoint](#mcp-server); at least 32 characters. MCP is disabled when no token is set. For the deployment Compose file, set it to the host path of the token file; it is mounted as a secret. |
+| `OPENVASCONF_MCP_TOKEN` | empty | Direct MCP token. The deployment Compose file does not pass it through, so the token stays out of the container environment. |
 | `OPENVASCONF_MCP_ALLOW_WRITE` | `false` | Also offer the MCP tools that change state. |
 | `OPENVASCONF_REPORT_SYNC_INTERVAL` | `2m` | Completed-report discovery and import interval. |
 | `OPENVASCONF_REPORT_FETCH_TIMEOUT` | `5m` | Maximum idle time while fetching a report from GMP. |
@@ -988,7 +990,10 @@ only) and speaks protocol revisions `2026-07-28`, `2025-11-25`, and
 `2025-06-18`. It is disabled until a token is configured.
 
 ```bash
-export OPENVASCONF_MCP_TOKEN="$(openssl rand -hex 32)"
+openssl rand -hex 32 > secrets/mcp_token
+# The container user (UID 1001) must read the file; your group keeps access.
+chmod 640 secrets/mcp_token && sudo chown 1001:"$(id -g)" secrets/mcp_token
+export OPENVASCONF_MCP_TOKEN_FILE="$PWD/secrets/mcp_token"
 export OPENVASCONF_MCP_ALLOW_WRITE=false   # true also offers the tools that change state
 docker compose -f deploy/greenbone-compose.yaml up -d openvasconf
 ```
@@ -998,7 +1003,7 @@ example:
 
 ```bash
 claude mcp add --transport http openvasconf http://127.0.0.1:8080/mcp \
-  --header "Authorization: Bearer $OPENVASCONF_MCP_TOKEN"
+  --header "Authorization: Bearer $(cat secrets/mcp_token)"
 ```
 
 | Group | Tools |
@@ -1059,6 +1064,10 @@ like logins, and request bodies are limited to 1 MiB. Tool results larger than
   `OPENVASCONF_SECURE_COOKIES=true` to force `Secure` cookies regardless, and
   consider enabling HSTS (with your own `includeSubDomains`/preload policy) on
   the proxy as well.
+- The MCP bearer token is as powerful as the admin password. Reach `/mcp` only
+  over loopback or through the HTTPS proxy, never over plain HTTP on a network.
+- The database file is set to mode `0600` at startup; it is not encrypted, so
+  keep the data volume and backups on encrypted storage.
 - Set `OPENVASCONF_TRUST_PROXY_TLS` and `OPENVASCONF_TRUST_PROXY_CLIENT_IP` to
   `false` if the port is ever published beyond host loopback without a proxy
   that overwrites these headers; never trust a client-supplied header directly.
