@@ -198,6 +198,48 @@ func (s *Server) mcp(response http.ResponseWriter, request *http.Request) {
 	writeRPC(response, http.StatusOK, message.ID, result, nil)
 }
 
+// mcpView is the read-only MCP status page.
+type mcpView struct {
+	Enabled    bool
+	AllowWrite bool
+	Endpoint   string
+	Offered    int
+	Tools      []mcpToolView
+}
+
+type mcpToolView struct {
+	Name        string
+	Description string
+	Access      string
+	Offered     bool
+}
+
+func (s *Server) mcpPage(response http.ResponseWriter, request *http.Request) {
+	scheme := "http"
+	if s.servedOverHTTPS(request) {
+		scheme = "https"
+	}
+	view := &mcpView{
+		Enabled:    s.mcpEnabled,
+		AllowWrite: s.mcpAllowWrite,
+		Endpoint:   scheme + "://" + request.Host + "/mcp",
+	}
+	for _, tool := range mcpTools {
+		row := mcpToolView{Name: tool.name, Description: tool.description, Access: "read", Offered: s.mcpEnabled}
+		if tool.write {
+			row.Access, row.Offered = "change", s.mcpEnabled && s.mcpAllowWrite
+		}
+		if tool.destructive {
+			row.Access = "destructive"
+		}
+		if row.Offered {
+			view.Offered++
+		}
+		view.Tools = append(view.Tools, row)
+	}
+	s.render(response, request, "mcp.html", pageData{Title: "MCP server", Authenticated: true, MCP: view})
+}
+
 // mcpHeaderMismatch compares the 2026-07-28 request headers with the body
 // values they mirror and names the first one that disagrees.
 func mcpHeaderMismatch(request *http.Request, message rpcRequest) string {

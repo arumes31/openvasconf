@@ -339,3 +339,18 @@ func TestMCPSettingsNeverExposeTokenCipher(t *testing.T) {
 		t.Fatalf("invalid timezone accepted: %s", text)
 	}
 }
+
+func TestMCPPageListsTools(t *testing.T) {
+	app := newTestWebApp(t)
+	login(t, app)
+	response, err := app.client.Get(app.server.URL + "/mcp-server")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := readBody(t, response)
+	for _, want := range []string{"DISABLED", "delete_customer", "destructive", `href="/mcp-server"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("MCP page is missing %q", want)
+		}
+	}
+}

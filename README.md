@@ -1006,6 +1006,9 @@ claude mcp add --transport http openvasconf http://127.0.0.1:8080/mcp \
 | Read-only (always offered) | `get_status`, `list_customers`, `get_customer`, `get_customer_history`, `get_customer_drift`, `preview_network_plan`, `list_options`, `list_operations`, `list_reports`, `get_report`, `compare_reports`, `list_findings`, `list_scan_alerts`, `list_audit_events`, `get_settings`, `get_updates_status`, `export_configuration`, `test_greenbone_connection`, `preview_customer`, `preview_import` |
 | Changes (`OPENVASCONF_MCP_ALLOW_WRITE=true`) | `sync_customers`, `refresh_reports`, `apply_customer`, `clone_customer`, `delete_customer`, `randomize_schedule`, `start_scan`, `stop_scan`, `annotate_finding`, `set_finding_state`, `acknowledge_scan_alert`, `retry_ticket`, `retry_failed_tickets`, `force_recreate_ticket`, `test_hookwise_connection`, `update_settings`, `apply_import`, `check_updates`, `refresh_feed`, `upgrade_stack`, `acknowledge_update`, `set_update_policy` |
 
+The **MCP** page in the web UI shows whether the endpoint is enabled, its URL,
+and which tools are currently offered.
+
 The tools call the same handlers as the web UI, so validation, ownership checks,
 and the reviewed two-step flow are identical: `preview_customer` returns a
 signed token that `apply_customer` must present within 15 minutes, and

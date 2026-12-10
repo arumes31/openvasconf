@@ -59,6 +59,7 @@ type pageData struct {
 	FindingPages     int
 	HookwiseStats    store.HookwiseStats
 	ScanAlerts       []store.ScanAlert
+	MCP              *mcpView
 }
 
 type reportFilter struct {

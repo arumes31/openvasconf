@@ -277,6 +277,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /updates/feed", s.requireAuth(http.HandlerFunc(s.updatesFeed)))
 	mux.Handle("POST /updates/stack", s.requireAuth(http.HandlerFunc(s.updatesStack)))
 	mux.Handle("POST /updates/acknowledge", s.requireAuth(http.HandlerFunc(s.updatesAcknowledge)))
+	mux.Handle("GET /mcp-server", s.requireAuth(http.HandlerFunc(s.mcpPage)))
 	mux.Handle("POST /sync", s.requireAuth(http.HandlerFunc(s.synchronize)))
 	mux.Handle("POST /sync-selected", s.requireAuth(http.HandlerFunc(s.synchronizeSelected)))
 	mux.Handle("GET /export", s.requireAuth(http.HandlerFunc(s.exportConfiguration)))
