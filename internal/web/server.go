@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"embed"
 	"html/template"
 	"log/slog"
@@ -98,6 +99,10 @@ type Options struct {
 	// Export limits; zero values select the defaults (100k rows, 50MB).
 	ExportMaxRows  int
 	ExportMaxBytes int64
+	// MCPToken enables the /mcp endpoint and is its bearer token; empty
+	// disables MCP. MCPAllowWrite additionally offers the tools that change state.
+	MCPToken      string
+	MCPAllowWrite bool
 }
 
 const (
@@ -124,6 +129,10 @@ type Server struct {
 	previewKey          [32]byte
 	healthMu            sync.Mutex
 	healthCache         *healthStrip
+	mcpEnabled          bool
+	mcpTokenHash        [sha256.Size]byte
+	mcpAllowWrite       bool
+	mcpLimiter          *loginLimiter
 }
 
 func New(options Options) (*Server, error) {
@@ -229,6 +238,10 @@ func New(options Options) (*Server, error) {
 		exportMaxBytes:      exportMaxBytes,
 		loginLimiter:        newLoginLimiter(),
 		previewKey:          previewKey,
+		mcpEnabled:          options.MCPToken != "",
+		mcpTokenHash:        sha256.Sum256([]byte(options.MCPToken)),
+		mcpAllowWrite:       options.MCPAllowWrite,
+		mcpLimiter:          newLoginLimiter(),
 	}, nil
 }
 
@@ -295,5 +308,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /settings/hookwise/test", s.requireAuth(http.HandlerFunc(s.hookwiseSettingsTest)))
 	mux.Handle("POST /settings/hookwise/retry", s.requireAuth(http.HandlerFunc(s.hookwiseRetry)))
 
-	return s.securityHeaders(s.csrf(mux))
+	if !s.mcpEnabled {
+		return s.securityHeaders(s.csrf(mux))
+	}
+	// MCP clients authenticate with a bearer token, not the browser session, so
+	// the endpoint sits outside the CSRF and session middleware.
+	root := http.NewServeMux()
+	root.Handle("/", s.csrf(mux))
+	root.HandleFunc("/mcp", s.mcp)
+	return s.securityHeaders(root)
 }

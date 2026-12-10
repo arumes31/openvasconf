@@ -58,6 +58,10 @@ type Config struct {
 	// HookwiseAllowInsecureHTTP permits a plain-http Hookwise endpoint, which
 	// sends the bearer token and finding details unencrypted.
 	HookwiseAllowInsecureHTTP bool
+	// MCPToken is the bearer token of the /mcp endpoint; empty disables MCP.
+	MCPToken string
+	// MCPAllowWrite offers the MCP tools that change state.
+	MCPAllowWrite bool
 }
 
 func Load() (Config, error) {
@@ -175,6 +179,15 @@ func load() (Config, []error) {
 		problems = append(problems, err)
 	}
 
+	mcpToken, err := optionalSecret("OPENVASCONF_MCP_TOKEN", "OPENVASCONF_MCP_TOKEN_FILE")
+	if err != nil {
+		problems = append(problems, fmt.Errorf("loading mcp token: %w", err))
+	}
+	mcpAllowWrite, err := boolean("OPENVASCONF_MCP_ALLOW_WRITE", false)
+	if err != nil {
+		problems = append(problems, err)
+	}
+
 	hookwiseAllowHTTP, err := boolean("OPENVASCONF_HOOKWISE_ALLOW_INSECURE_HTTP", false)
 	if err != nil {
 		problems = append(problems, err)
@@ -206,6 +219,8 @@ func load() (Config, []error) {
 		HookwiseEncryptionKey:   hookwiseKey,
 
 		HookwiseAllowInsecureHTTP: hookwiseAllowHTTP,
+		MCPToken:                  mcpToken,
+		MCPAllowWrite:             mcpAllowWrite,
 	}
 
 	return cfg, append(problems, cfg.validate()...)
@@ -236,6 +251,9 @@ func (c Config) validate() []error {
 		problems = append(problems, errors.New("config: admin password is required (OPENVASCONF_ADMIN_PASSWORD or OPENVASCONF_ADMIN_PASSWORD_FILE)"))
 	} else if len(c.AdminPassword) < 12 {
 		problems = append(problems, errors.New("config: admin password must contain at least 12 characters"))
+	}
+	if c.MCPToken != "" && len(c.MCPToken) < 32 {
+		problems = append(problems, errors.New("config: mcp token must contain at least 32 characters"))
 	}
 	if c.ReconcileEvery <= 0 {
 		problems = append(problems, errors.New("config: OPENVASCONF_RECONCILE_INTERVAL must be positive"))
