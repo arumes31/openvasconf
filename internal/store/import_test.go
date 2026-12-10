@@ -17,6 +17,7 @@ func TestStoreApplyImportCreatesAndUpdatesCustomers(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings.Timezone = "UTC"
+	settings.Scanner.ID = "scanner-imported"
 	settings.SchedulePolicy = customer.SchedulePolicy{Weekdays: []int{1, 3, 5}, StartMinute: 60, EndMinute: 120}
 	value := testCustomer(t, "imported", []string{"10.40.0.0/24"})
 	value.ConnectWiseCustomerName = "Acme Europe GmbH"
@@ -47,7 +48,8 @@ func TestStoreApplyImportCreatesAndUpdatesCustomers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotSettings.Timezone != "UTC" || len(gotSettings.SchedulePolicy.Weekdays) != 3 {
+	if gotSettings.Timezone != "UTC" || len(gotSettings.SchedulePolicy.Weekdays) != 3 ||
+		gotSettings.Scanner.ID != "scanner-imported" {
 		t.Errorf("settings after import = %#v", gotSettings)
 	}
 

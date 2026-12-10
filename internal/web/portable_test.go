@@ -91,6 +91,22 @@ func TestConfigurationExportImportLifecycle(t *testing.T) {
 	if !foundUpdated {
 		t.Error("existing customer was not updated by import")
 	}
+
+	response = postForm(t, app, "/import/apply", mapValues(map[string]string{"preview_token": match[1]}))
+	if body := readBody(t, response); !strings.Contains(body, "already used") {
+		t.Errorf("replayed import confirmation was accepted: %s", body)
+	}
+	if err := app.repository.SoftDeleteCustomer(t.Context(), seed.ID); err != nil {
+		t.Fatal(err)
+	}
+	response = postImportFile(t, app, payload)
+	if body := readBody(t, response); !strings.Contains(body, "conflicts with a deleted customer") {
+		t.Errorf("import over a deleted customer was accepted: %s", body)
+	}
+	document.Customers[0].ID = "bad/id"
+	if err := document.Validate(); err == nil {
+		t.Error("Validate() accepted a customer id with a path separator")
+	}
 }
 
 func TestImportPreviewRejectsMissingAndInvalidFiles(t *testing.T) {

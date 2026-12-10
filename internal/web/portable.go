@@ -67,20 +67,33 @@ func (s *Server) importPreview(response http.ResponseWriter, request *http.Reque
 		s.renderImportError(response, request, err)
 		return
 	}
-	existing, err := s.repository.Customers(request.Context(), false)
+	// Deleted customers keep their id and name, and import does not restore them.
+	existing, err := s.repository.Customers(request.Context(), true)
 	if err != nil {
 		s.internalError(response, err)
 		return
 	}
 	byID := make(map[string]struct{}, len(existing))
 	byName := make(map[string]string, len(existing))
+	deleted := make(map[string]struct{})
 	for _, value := range existing {
+		if value.DeletedAt != nil {
+			deleted[value.ID] = struct{}{}
+			deleted[strings.ToLower(value.Name)] = struct{}{}
+			continue
+		}
 		byID[value.ID] = struct{}{}
 		byName[strings.ToLower(value.Name)] = value.ID
 	}
 	preview := &importPreview{Customers: len(document.Customers)}
 	for index, value := range document.Customers {
 		preview.Networks += len(value.Networks)
+		_, deletedID := deleted[value.ID]
+		_, deletedName := deleted[strings.ToLower(value.Name)]
+		if deletedID || deletedName {
+			s.renderImportError(response, request, fmt.Errorf("customer %q conflicts with a deleted customer, which keeps its id and name; rename the imported customer and clear its id", value.Name))
+			return
+		}
 		_, updates := byID[value.ID]
 		if !updates && value.ID == "" {
 			if existingID, found := byName[strings.ToLower(value.Name)]; found {
@@ -111,6 +124,10 @@ func (s *Server) importApply(response http.ResponseWriter, request *http.Request
 	var envelope importEnvelope
 	if err := s.verifyImport(request.PostForm.Get("preview_token"), &envelope); err != nil {
 		s.renderImportError(response, request, err)
+		return
+	}
+	if !s.consumeImport(request.PostForm.Get("preview_token"), envelope.ExpiresAt) {
+		s.renderImportError(response, request, errors.New("import confirmation was already used; preview the file again"))
 		return
 	}
 	settings, err := s.repository.Settings(request.Context())
@@ -213,6 +230,28 @@ func (s *Server) verifyImport(token string, destination *importEnvelope) error {
 		return errors.New("import confirmation expired; preview the file again")
 	}
 	return destination.Document.Validate()
+}
+
+// consumeImport makes an import confirmation single-use. The preview key is
+// regenerated on restart, so remembering used tokens in memory is enough.
+func (s *Server) consumeImport(token string, expiresAt time.Time) bool {
+	s.importMu.Lock()
+	defer s.importMu.Unlock()
+	now := time.Now()
+	for used, expiry := range s.usedImports {
+		if now.After(expiry) {
+			delete(s.usedImports, used)
+		}
+	}
+	key := token[strings.LastIndexByte(token, '.')+1:]
+	if _, used := s.usedImports[key]; used {
+		return false
+	}
+	if s.usedImports == nil {
+		s.usedImports = make(map[string]time.Time)
+	}
+	s.usedImports[key] = expiresAt
+	return true
 }
 
 func (s *Server) renderImportError(response http.ResponseWriter, request *http.Request, err error) {

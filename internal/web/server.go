@@ -127,6 +127,8 @@ type Server struct {
 	exportMaxBytes      int64
 	loginLimiter        *loginLimiter
 	previewKey          [32]byte
+	importMu            sync.Mutex
+	usedImports         map[string]time.Time
 	healthMu            sync.Mutex
 	healthCache         *healthStrip
 	mcpEnabled          bool

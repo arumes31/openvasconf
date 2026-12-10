@@ -3,6 +3,7 @@ package customer
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -12,6 +13,9 @@ import (
 )
 
 const ExportVersion = 2
+
+// importedID keeps imported identifiers safe to use as a URL path segment.
+var importedID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 type ExportDocument struct {
 	Version        int              `json:"version"`
@@ -108,6 +112,9 @@ func (d ExportDocument) Validate() error {
 }
 
 func (c ExportCustomer) Validate() error {
+	if c.ID != "" && !importedID.MatchString(c.ID) {
+		return errors.New("customer id must contain 1 to 64 letters, digits, hyphens, or underscores")
+	}
 	if name := strings.TrimSpace(c.Name); name == "" || len(name) > 100 {
 		return errors.New("customer name must contain 1 to 100 characters")
 	}

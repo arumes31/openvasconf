@@ -24,15 +24,32 @@ func (s *Store) ApplyImport(
 
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE settings SET timezone = ?, schedule_weekdays = ?,
-		       schedule_start_minute = ?, schedule_end_minute = ?, updated_at = ?
+		       schedule_start_minute = ?, schedule_end_minute = ?,
+		       default_scanner_id = ?, default_scanner_name = ?,
+		       default_scan_config_id = ?, default_scan_config_name = ?,
+		       default_port_list_id = ?, default_port_list_name = ?, updated_at = ?
 		WHERE singleton = 1`,
 		settings.Timezone,
 		customer.FormatWeekdays(settings.SchedulePolicy.Weekdays),
 		settings.SchedulePolicy.StartMinute,
 		settings.SchedulePolicy.EndMinute,
+		settings.Scanner.ID,
+		settings.Scanner.Name,
+		settings.ScanConfig.ID,
+		settings.ScanConfig.Name,
+		settings.PortList.ID,
+		settings.PortList.Name,
 		nowText(),
 	); err != nil {
 		return fmt.Errorf("importing settings: %w", err)
+	}
+	// The defaults apply to every customer without an override, as in UpdateSettings.
+	// This is also the one revision bump of the imported customers updated below.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE customers SET desired_revision = desired_revision + 1,
+		       reconciliation_status = 'pending', last_reconciliation_error = '', updated_at = ?
+		WHERE deleted_at IS NULL`, nowText()); err != nil {
+		return fmt.Errorf("marking customers pending after import: %w", err)
 	}
 	for _, value := range customers {
 		if err := customer.ValidateConnectWiseCustomerName(value.ConnectWiseCustomerName); err != nil {
@@ -44,8 +61,7 @@ func (s *Store) ApplyImport(
 			       connectwise_customer_name = ?, description = ?, tags = ?,
 			       schedule_weekday = ?, schedule_minute = ?, timezone = ?,
 			       scanner_id = ?, scanner_name = ?, scan_config_id = ?, scan_config_name = ?,
-			       port_list_id = ?, port_list_name = ?, desired_revision = desired_revision + 1,
-			       reconciliation_status = 'pending', last_reconciliation_error = '',
+			       port_list_id = ?, port_list_name = ?,
 			       updated_at = ?
 			WHERE id = ? AND deleted_at IS NULL`,
 			value.Name,
@@ -66,7 +82,7 @@ func (s *Store) ApplyImport(
 			value.ID,
 		)
 		if err != nil {
-			return fmt.Errorf("updating imported customer %q: %w", value.Name, err)
+			return fmt.Errorf("updating imported customer %q: %w", value.Name, nameConflict(err))
 		}
 		rows, err := result.RowsAffected()
 		if err != nil {
@@ -101,7 +117,7 @@ func (s *Store) ApplyImport(
 				now,
 			)
 			if err != nil {
-				return fmt.Errorf("creating imported customer %q: %w", value.Name, err)
+				return fmt.Errorf("creating imported customer %q: %w", value.Name, nameConflict(err))
 			}
 		} else if _, err := tx.ExecContext(
 			ctx,

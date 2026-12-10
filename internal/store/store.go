@@ -27,6 +27,18 @@ const fixedTimeLayout = "2006-01-02T15:04:05.000000000Z"
 
 var ErrNotFound = errors.New("store: not found")
 
+// ErrNameConflict reports a customer name that another customer row still
+// holds. Deleted customers keep their row, so they count.
+var ErrNameConflict = errors.New("a customer with this name already exists; a deleted customer keeps its name")
+
+// nameConflict maps a unique-constraint failure on customers to ErrNameConflict.
+func nameConflict(err error) error {
+	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: customers.") {
+		return ErrNameConflict
+	}
+	return err
+}
+
 type Store struct {
 	db *sql.DB
 }

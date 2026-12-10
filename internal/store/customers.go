@@ -49,7 +49,7 @@ func (s *Store) CreateCustomer(ctx context.Context, value customer.Customer) err
 		now,
 	)
 	if err != nil {
-		return fmt.Errorf("inserting customer: %w", err)
+		return fmt.Errorf("inserting customer: %w", nameConflict(err))
 	}
 	if err := insertNetworks(ctx, tx, value.Networks, now); err != nil {
 		return err
@@ -98,7 +98,7 @@ func (s *Store) UpdateCustomer(ctx context.Context, value customer.Customer) err
 		value.ID,
 	)
 	if err != nil {
-		return fmt.Errorf("updating customer: %w", err)
+		return fmt.Errorf("updating customer: %w", nameConflict(err))
 	}
 	rows, err := result.RowsAffected()
 	if err != nil {

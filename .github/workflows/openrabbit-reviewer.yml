@@ -12,7 +12,9 @@ jobs:
     name: OpenRabbit (advisory)
     # Skip Dependabot and draft PRs; on `edited`, only re-review when the base
     # branch changed (title/body edits do not change the diff).
+    # Fork pull requests are skipped: the job holds the model key and may write reviews.
     if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.login != 'dependabot[bot]' &&
       !github.event.pull_request.draft &&
       (github.event.action != 'edited' || github.event.changes.base != null)
