@@ -1,0 +1,14 @@
+{{template "head" .}}
+<section class="hero-row"><div><p class="eyebrow">AGENT ACCESS</p><h1>MCP server</h1><p class="lede small">AI agents reach this console through the Model Context Protocol endpoint. It is configured through the environment and shown here read-only.</p></div></section>
+<section class="metric-grid">
+  <article class="metric"><span>Endpoint</span><strong class="compact">{{if .MCP.Enabled}}ENABLED{{else}}DISABLED{{end}}</strong><small>{{if .MCP.Enabled}}POST {{.MCP.Endpoint}}{{else}}set OPENVASCONF_MCP_TOKEN_FILE{{end}}</small></article>
+  <article class="metric"><span>Changing tools</span><strong class="compact">{{if .MCP.AllowWrite}}OFFERED{{else}}HIDDEN{{end}}</strong><small>OPENVASCONF_MCP_ALLOW_WRITE={{.MCP.AllowWrite}}</small></article>
+  <article class="metric"><span>Tools offered</span><strong class="compact">{{.MCP.Offered}} / {{len .MCP.Tools}}</strong><small>bearer token · tools only</small></article>
+</section>
+{{if .MCP.Enabled}}{{if .MCP.AllowWrite}}<p class="alert alert-warn" role="alert"><span>RISK</span>Finding text comes from scanned hosts and can steer an agent. With changing tools offered, review each tool call.</p>{{end}}{{else}}<p class="alert"><span>INFO</span>Set a token of at least 32 characters in OPENVASCONF_MCP_TOKEN_FILE and restart to enable the endpoint. The README section "MCP server" has the client setup.</p>{{end}}
+<section class="panel table-panel">
+  <div class="section-heading"><div><p class="eyebrow">TOOL CATALOG</p><h2>Tools</h2></div></div>
+  <div class="table-scroll"><table><thead><tr><th>Tool</th><th>Access</th><th>Offered</th><th>Description</th></tr></thead><tbody>{{range .MCP.Tools}}<tr><td>{{.Name}}</td><td>{{.Access}}</td><td>{{if .Offered}}yes{{else}}no{{end}}</td><td>{{.Description}}</td></tr>{{end}}</tbody></table></div>
+</section>
+<p class="lede small">Calls of changing tools appear in the audit trail on the <a href="/">Operations</a> page with action mcp_call.</p>
+{{template "foot" .}}
