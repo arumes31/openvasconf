@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: stale
+  cancel-in-progress: false
+
 jobs:
   stale:
     name: Mark and close stale items
