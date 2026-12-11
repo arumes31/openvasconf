@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"openvasconf/internal/id"
 	"openvasconf/internal/store"
 )
 
@@ -90,9 +92,17 @@ func (s *Server) mcp(response http.ResponseWriter, request *http.Request) {
 			return
 		}
 	}
+	stored, err := s.repository.MCPTokenHash(request.Context())
+	if err != nil {
+		s.internalError(response, err)
+		return
+	}
+	if stored == "" {
+		http.NotFound(response, request)
+		return
+	}
 	token, bearer := strings.CutPrefix(request.Header.Get("Authorization"), "Bearer ")
-	provided := sha256.Sum256([]byte(token))
-	if !bearer || subtle.ConstantTimeCompare(provided[:], s.mcpTokenHash[:]) != 1 {
+	if !bearer || subtle.ConstantTimeCompare([]byte(mcpTokenHash(token)), []byte(stored)) != 1 {
 		if !s.mcpLimiter.reserve(s.loginClient(request), time.Now()) {
 			http.Error(response, "too many failed attempts", http.StatusTooManyRequests)
 			return
@@ -105,7 +115,7 @@ func (s *Server) mcp(response http.ResponseWriter, request *http.Request) {
 	var message rpcRequest
 	request.Body = http.MaxBytesReader(response, request.Body, 1<<20)
 	decoder := json.NewDecoder(request.Body)
-	err := decoder.Decode(&message)
+	err = decoder.Decode(&message)
 	if err == nil {
 		// Exactly one message: trailing data is rejected before any tool runs.
 		if _, trailing := decoder.Token(); trailing != io.EOF {
@@ -200,6 +210,8 @@ func (s *Server) mcp(response http.ResponseWriter, request *http.Request) {
 
 // mcpView is the read-only MCP status page.
 type mcpView struct {
+	// Token is the new bearer token, shown once right after it is generated.
+	Token      string
 	Enabled    bool
 	AllowWrite bool
 	Endpoint   string
@@ -214,20 +226,71 @@ type mcpToolView struct {
 	Offered     bool
 }
 
+func mcpTokenHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+// mcpTokenGenerate replaces the bearer token. Only its hash is stored, so the
+// page that answers this request is the one place the token is readable.
+func (s *Server) mcpTokenGenerate(response http.ResponseWriter, request *http.Request) {
+	token, err := id.Token(32)
+	if err == nil {
+		err = s.repository.SetMCPTokenHash(request.Context(), mcpTokenHash(token))
+	}
+	if err != nil {
+		s.internalError(response, err)
+		return
+	}
+	s.mcpTokenAudit(request, "generated")
+	s.renderMCPPage(response, request, token)
+}
+
+func (s *Server) mcpTokenRevoke(response http.ResponseWriter, request *http.Request) {
+	if err := s.repository.SetMCPTokenHash(request.Context(), ""); err != nil {
+		s.internalError(response, err)
+		return
+	}
+	s.mcpTokenAudit(request, "revoked")
+	http.Redirect(response, request, "/mcp-server", http.StatusSeeOther)
+}
+
+func (s *Server) mcpTokenAudit(request *http.Request, outcome string) {
+	// The token already changed, so the record must not depend on the client staying connected.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(request.Context()), 5*time.Second)
+	defer cancel()
+	if err := s.repository.AddAuditEvent(ctx, store.AuditEvent{
+		Action: "mcp_token", ResourceKind: "mcp", ResourceName: "token", Detail: outcome,
+	}); err != nil {
+		s.logger.Error("recording mcp token audit event failed", "error", err)
+	}
+}
+
 func (s *Server) mcpPage(response http.ResponseWriter, request *http.Request) {
+	s.renderMCPPage(response, request, "")
+}
+
+func (s *Server) renderMCPPage(response http.ResponseWriter, request *http.Request, token string) {
+	hash, err := s.repository.MCPTokenHash(request.Context())
+	if err != nil {
+		s.internalError(response, err)
+		return
+	}
+	enabled := hash != ""
 	scheme := "http"
 	if s.servedOverHTTPS(request) {
 		scheme = "https"
 	}
 	view := &mcpView{
-		Enabled:    s.mcpEnabled,
+		Token:      token,
+		Enabled:    enabled,
 		AllowWrite: s.mcpAllowWrite,
 		Endpoint:   scheme + "://" + request.Host + "/mcp",
 	}
 	for _, tool := range mcpTools {
-		row := mcpToolView{Name: tool.name, Description: tool.description, Access: "read", Offered: s.mcpEnabled}
+		row := mcpToolView{Name: tool.name, Description: tool.description, Access: "read", Offered: enabled}
 		if tool.write {
-			row.Access, row.Offered = "change", s.mcpEnabled && s.mcpAllowWrite
+			row.Access, row.Offered = "change", enabled && s.mcpAllowWrite
 		}
 		if tool.destructive {
 			row.Access = "destructive"

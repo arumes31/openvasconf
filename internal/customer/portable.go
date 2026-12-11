@@ -81,8 +81,9 @@ func (d ExportDocument) Validate() error {
 	if d.Version != ExportVersion {
 		return fmt.Errorf("customer: unsupported export version %d", d.Version)
 	}
-	if len(d.Customers) > 500 {
-		return errors.New("customer: import contains more than 500 customers")
+	// High enough for a complete export; the 1 MiB upload limit is the real bound.
+	if len(d.Customers) > 5000 {
+		return errors.New("customer: import contains more than 5000 customers")
 	}
 	if _, err := time.LoadLocation(d.Timezone); err != nil {
 		return fmt.Errorf("customer: invalid export timezone %q: %w", d.Timezone, err)

@@ -360,13 +360,11 @@ services:
       OPENVASCONF_TRUST_PROXY_CLIENT_IP: "${OPENVASCONF_TRUST_PROXY_CLIENT_IP:-true}"
       OPENVASCONF_SESSION_IDLE_TIMEOUT: "${OPENVASCONF_SESSION_IDLE_TIMEOUT:-2h}"
       OPENVASCONF_HOOKWISE_ALLOW_INSECURE_HTTP: "${OPENVASCONF_HOOKWISE_ALLOW_INSECURE_HTTP:-false}"
-      OPENVASCONF_MCP_TOKEN_FILE: "/run/secrets/openvasconf_mcp_token"
       OPENVASCONF_MCP_ALLOW_WRITE: "${OPENVASCONF_MCP_ALLOW_WRITE:-false}"
     secrets:
       - openvasconf_admin_password
       - openvasconf_gmp_password
       - openvasconf_hookwise_encryption_key
-      - openvasconf_mcp_token
     volumes:
       - openvasconf_data:/data
       - gvmd_socket_vol:/run/gvmd
@@ -431,9 +429,6 @@ secrets:
     file: ../secrets/gmp_password
   openvasconf_hookwise_encryption_key:
     file: ../secrets/hookwise_encryption_key
-  # Optional: an empty file (the default) leaves the MCP endpoint disabled.
-  openvasconf_mcp_token:
-    file: "${OPENVASCONF_MCP_TOKEN_FILE:-/dev/null}"
 
 volumes:
   gpg_data_vol:

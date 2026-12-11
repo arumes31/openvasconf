@@ -1,0 +1,1 @@
+ALTER TABLE settings ADD COLUMN mcp_token_hash TEXT NOT NULL DEFAULT '';
