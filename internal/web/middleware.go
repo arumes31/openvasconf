@@ -3,6 +3,8 @@ package web
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
@@ -59,15 +61,27 @@ func (s *Server) csrf(next http.Handler) http.Handler {
 		}
 		request = request.WithContext(context.WithValue(request.Context(), csrfContextKey, token))
 		if request.Method == http.MethodPost {
-			request.Body = http.MaxBytesReader(response, request.Body, 1<<20)
+			limit := int64(1 << 20)
+			// Only a signed-in operator may send a large body, so the larger
+			// limit cannot be used before authentication.
+			if request.URL.Path == "/import/preview" && s.signedIn(request) {
+				limit = importMaxBytes
+			}
+			request.Body = http.MaxBytesReader(response, request.Body, limit)
 			provided := request.Header.Get("X-CSRF-Token")
 			if provided == "" {
 				var err error
 				if strings.HasPrefix(request.Header.Get("Content-Type"), "multipart/form-data") {
-					// #nosec G120 -- MaxBytesReader caps the complete body at 1 MiB above.
-					err = request.ParseMultipartForm(1 << 20)
+					// #nosec G120 -- MaxBytesReader caps the complete body above.
+					// The whole body stays in memory, so nothing spills to /tmp.
+					err = request.ParseMultipartForm(limit)
 				} else {
 					err = request.ParseForm()
+				}
+				var tooLarge *http.MaxBytesError
+				if errors.As(err, &tooLarge) {
+					http.Error(response, fmt.Sprintf("request too large; the limit is %d MiB", limit>>20), http.StatusRequestEntityTooLarge)
+					return
 				}
 				if err != nil {
 					http.Error(response, "invalid request", http.StatusBadRequest)
@@ -115,6 +129,16 @@ func constantTimeEqual(expected, actual string) bool {
 func csrfToken(request *http.Request) string {
 	token, _ := request.Context().Value(csrfContextKey).(string)
 	return token
+}
+
+// signedIn reports whether the request carries a valid session.
+func (s *Server) signedIn(request *http.Request) bool {
+	cookie, err := request.Cookie(sessionCookieName)
+	if err != nil {
+		return false
+	}
+	valid, err := s.auth.Valid(request.Context(), cookie.Value)
+	return err == nil && valid
 }
 
 func (s *Server) requireAuth(next http.Handler) http.Handler {

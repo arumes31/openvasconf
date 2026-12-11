@@ -129,7 +129,7 @@ type Server struct {
 	loginLimiter        *loginLimiter
 	previewKey          [32]byte
 	importMu            sync.Mutex
-	usedImports         map[string]time.Time
+	pendingImports      map[string]pendingImport
 	healthMu            sync.Mutex
 	healthCache         *healthStrip
 	mcpAllowWrite       bool

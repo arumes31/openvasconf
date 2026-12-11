@@ -1,8 +1,6 @@
 package web
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,9 +14,20 @@ import (
 	"openvasconf/internal/networkplan"
 )
 
-type importEnvelope struct {
-	Document  customer.ExportDocument `json:"document"`
-	ExpiresAt time.Time               `json:"expires_at"`
+// importMaxBytes bounds an import upload. An export takes about 700 bytes per
+// customer, so this covers the 5,000-customer document limit with room for
+// larger network lists.
+const importMaxBytes = 16 << 20
+
+// maxPendingImports bounds the validated documents held between preview and
+// apply; each can be up to importMaxBytes.
+const maxPendingImports = 4
+
+// pendingImport is a validated document waiting for its confirmation. It stays
+// on the server, so the confirmation token is short whatever the document size.
+type pendingImport struct {
+	document  customer.ExportDocument
+	expiresAt time.Time
 }
 
 func (s *Server) exportConfiguration(response http.ResponseWriter, request *http.Request) {
@@ -47,6 +56,11 @@ func (s *Server) importPage(response http.ResponseWriter, request *http.Request)
 
 func (s *Server) importPreview(response http.ResponseWriter, request *http.Request) {
 	file, _, err := request.FormFile("configuration")
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		http.Error(response, fmt.Sprintf("request too large; the limit is %d MiB", importMaxBytes>>20), http.StatusRequestEntityTooLarge)
+		return
+	}
 	if err != nil {
 		s.renderImportError(response, request, errors.New("choose an openvasconf JSON export"))
 		return
@@ -56,7 +70,7 @@ func (s *Server) importPreview(response http.ResponseWriter, request *http.Reque
 			s.logger.Error("import file close failed", "error", err)
 		}
 	}()
-	decoder := json.NewDecoder(io.LimitReader(file, 1<<20))
+	decoder := json.NewDecoder(io.LimitReader(file, importMaxBytes))
 	decoder.DisallowUnknownFields()
 	var document customer.ExportDocument
 	if err := decoder.Decode(&document); err != nil {
@@ -111,7 +125,12 @@ func (s *Server) importPreview(response http.ResponseWriter, request *http.Reque
 			preview.Creates++
 		}
 	}
-	token, err := s.signImport(importEnvelope{Document: document, ExpiresAt: time.Now().Add(15 * time.Minute)})
+	// Name matching filled in ids, so check again that no two rows share one.
+	if err := document.Validate(); err != nil {
+		s.renderImportError(response, request, err)
+		return
+	}
+	token, err := s.holdImport(document)
 	if err != nil {
 		s.internalError(response, err)
 		return
@@ -122,13 +141,9 @@ func (s *Server) importPreview(response http.ResponseWriter, request *http.Reque
 }
 
 func (s *Server) importApply(response http.ResponseWriter, request *http.Request) {
-	var envelope importEnvelope
-	if err := s.verifyImport(request.PostForm.Get("preview_token"), &envelope); err != nil {
+	document, err := s.takeImport(request.PostForm.Get("preview_token"))
+	if err != nil {
 		s.renderImportError(response, request, err)
-		return
-	}
-	if !s.consumeImport(request.PostForm.Get("preview_token"), envelope.ExpiresAt) {
-		s.renderImportError(response, request, errors.New("import confirmation was already used; preview the file again"))
 		return
 	}
 	settings, err := s.repository.Settings(request.Context())
@@ -136,13 +151,13 @@ func (s *Server) importApply(response http.ResponseWriter, request *http.Request
 		s.internalError(response, err)
 		return
 	}
-	settings.Timezone = envelope.Document.Timezone
-	settings.SchedulePolicy = envelope.Document.SchedulePolicy
-	settings.Scanner = envelope.Document.Scanner
-	settings.ScanConfig = envelope.Document.ScanConfig
-	settings.PortList = envelope.Document.PortList
-	values := make([]customer.Customer, 0, len(envelope.Document.Customers))
-	for _, portable := range envelope.Document.Customers {
+	settings.Timezone = document.Timezone
+	settings.SchedulePolicy = document.SchedulePolicy
+	settings.Scanner = document.Scanner
+	settings.ScanConfig = document.ScanConfig
+	settings.PortList = document.PortList
+	values := make([]customer.Customer, 0, len(document.Customers))
+	for _, portable := range document.Customers {
 		value, convertErr := importedCustomer(portable)
 		if convertErr != nil {
 			s.renderImportError(response, request, convertErr)
@@ -199,70 +214,51 @@ func importedCustomer(value customer.ExportCustomer) (customer.Customer, error) 
 	return result, nil
 }
 
-func (s *Server) signImport(value importEnvelope) (string, error) {
-	payload, err := json.Marshal(value)
+// holdImport keeps a validated document for 15 minutes and returns the token
+// that applies it once.
+func (s *Server) holdImport(document customer.ExportDocument) (string, error) {
+	token, err := id.Token(16)
 	if err != nil {
 		return "", err
 	}
-	mac := hmac.New(sha256.New, s.previewKey[:])
-	_, _ = mac.Write(payload)
-	return signedTokenEncoding.EncodeToString(payload) + "." + signedTokenEncoding.EncodeToString(mac.Sum(nil)), nil
-}
-
-func (s *Server) verifyImport(token string, destination *importEnvelope) error {
-	parts := strings.Split(token, ".")
-	if len(parts) != 2 {
-		return errors.New("import confirmation is invalid; preview the file again")
-	}
-	payload, err := signedTokenEncoding.DecodeString(parts[0])
-	if err != nil {
-		return errors.New("import confirmation is invalid; preview the file again")
-	}
-	signature, err := signedTokenEncoding.DecodeString(parts[1])
-	if err != nil {
-		return errors.New("import confirmation is invalid; preview the file again")
-	}
-	mac := hmac.New(sha256.New, s.previewKey[:])
-	_, _ = mac.Write(payload)
-	if !hmac.Equal(signature, mac.Sum(nil)) {
-		return errors.New("import confirmation is invalid; preview the file again")
-	}
-	if err := json.Unmarshal(payload, destination); err != nil || time.Now().After(destination.ExpiresAt) {
-		return errors.New("import confirmation expired; preview the file again")
-	}
-	return destination.Document.Validate()
-}
-
-// consumeImport makes an import confirmation single-use. The preview key is
-// regenerated on restart, so remembering used tokens in memory is enough.
-func (s *Server) consumeImport(token string, expiresAt time.Time) bool {
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
-	// Checked again under the lock: an expired record is pruned below, so an
-	// expired token must not get past this point.
 	now := time.Now()
-	if now.After(expiresAt) {
-		return false
+	if s.pendingImports == nil {
+		s.pendingImports = make(map[string]pendingImport)
 	}
-	for used, expiry := range s.usedImports {
-		if now.After(expiry) {
-			delete(s.usedImports, used)
+	oldest := ""
+	for key, value := range s.pendingImports {
+		if now.After(value.expiresAt) {
+			delete(s.pendingImports, key)
+		} else if oldest == "" || value.expiresAt.Before(s.pendingImports[oldest].expiresAt) {
+			oldest = key
 		}
 	}
-	// Keyed by the decoded signature, so another spelling of the same token cannot replay it.
-	signature, err := signedTokenEncoding.DecodeString(token[strings.LastIndexByte(token, '.')+1:])
-	if err != nil {
-		return false
+	if len(s.pendingImports) >= maxPendingImports {
+		delete(s.pendingImports, oldest)
 	}
-	key := string(signature)
-	if _, used := s.usedImports[key]; used {
-		return false
+	s.pendingImports[token] = pendingImport{document: document, expiresAt: now.Add(15 * time.Minute)}
+	// Free the document when it expires even if no other import request comes.
+	time.AfterFunc(15*time.Minute, func() {
+		s.importMu.Lock()
+		defer s.importMu.Unlock()
+		delete(s.pendingImports, token)
+	})
+	return token, nil
+}
+
+// takeImport returns the document of a confirmation and forgets it, so every
+// confirmation applies at most once. Documents are lost on restart.
+func (s *Server) takeImport(token string) (customer.ExportDocument, error) {
+	s.importMu.Lock()
+	defer s.importMu.Unlock()
+	value, found := s.pendingImports[token]
+	delete(s.pendingImports, token)
+	if !found || time.Now().After(value.expiresAt) {
+		return customer.ExportDocument{}, errors.New("import confirmation is invalid, expired, or already used; preview the file again")
 	}
-	if s.usedImports == nil {
-		s.usedImports = make(map[string]time.Time)
-	}
-	s.usedImports[key] = expiresAt
-	return true
+	return value.document, nil
 }
 
 func (s *Server) renderImportError(response http.ResponseWriter, request *http.Request, err error) {
