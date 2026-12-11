@@ -93,6 +93,19 @@ func TestConfigurationExportImportLifecycle(t *testing.T) {
 		t.Error("existing customer was not updated by import")
 	}
 
+	// A row matched by name must not take an id another row already uses.
+	clash := document
+	clash.Customers = []customer.ExportCustomer{document.Customers[0], document.Customers[0]}
+	clash.Customers[0].ID, clash.Customers[0].Name = "", seed.Name
+	clash.Customers[1].Name = "portable-renamed"
+	clashPayload, err := json.Marshal(clash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := readBody(t, postImportFile(t, app, clashPayload)); !strings.Contains(body, "duplicate imported customer id") {
+		t.Errorf("import with a name-matched id clash was accepted: %s", body)
+	}
+
 	response = postForm(t, app, "/import/apply", mapValues(map[string]string{"preview_token": match[1]}))
 	if body := readBody(t, response); !strings.Contains(body, "already used") {
 		t.Errorf("replayed import confirmation was accepted: %s", body)

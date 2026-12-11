@@ -56,6 +56,11 @@ func (s *Server) importPage(response http.ResponseWriter, request *http.Request)
 
 func (s *Server) importPreview(response http.ResponseWriter, request *http.Request) {
 	file, _, err := request.FormFile("configuration")
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		http.Error(response, fmt.Sprintf("request too large; the limit is %d MiB", importMaxBytes>>20), http.StatusRequestEntityTooLarge)
+		return
+	}
 	if err != nil {
 		s.renderImportError(response, request, errors.New("choose an openvasconf JSON export"))
 		return
@@ -119,6 +124,11 @@ func (s *Server) importPreview(response http.ResponseWriter, request *http.Reque
 		} else {
 			preview.Creates++
 		}
+	}
+	// Name matching filled in ids, so check again that no two rows share one.
+	if err := document.Validate(); err != nil {
+		s.renderImportError(response, request, err)
+		return
 	}
 	token, err := s.holdImport(document)
 	if err != nil {
@@ -229,6 +239,12 @@ func (s *Server) holdImport(document customer.ExportDocument) (string, error) {
 		delete(s.pendingImports, oldest)
 	}
 	s.pendingImports[token] = pendingImport{document: document, expiresAt: now.Add(15 * time.Minute)}
+	// Free the document when it expires even if no other import request comes.
+	time.AfterFunc(15*time.Minute, func() {
+		s.importMu.Lock()
+		defer s.importMu.Unlock()
+		delete(s.pendingImports, token)
+	})
 	return token, nil
 }
 
