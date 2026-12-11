@@ -506,7 +506,6 @@ Duration values use Go syntax such as `30s`, `1m`, or `12h`.
 | `OPENVASCONF_TRUST_PROXY_TLS` | `false` (`true` in the deployment Compose file) | Trust `X-Forwarded-Proto: https` when deciding whether cookies are secure and whether to send HSTS. |
 | `OPENVASCONF_TRUST_PROXY_CLIENT_IP` | `false` (`true` in the deployment Compose file) | Key login rate limiting on the rightmost `X-Forwarded-For` address appended by the reverse proxy instead of the TCP peer. |
 | `OPENVASCONF_HOOKWISE_ALLOW_INSECURE_HTTP` | `false` | Permit a plain `http://` Hookwise endpoint. The bearer token and finding details then cross the network unencrypted. |
-| `OPENVASCONF_MCP_ALLOW_WRITE` | `false` | Also offer the MCP tools that change state. |
 | `OPENVASCONF_REPORT_SYNC_INTERVAL` | `2m` | Completed-report discovery and import interval. |
 | `OPENVASCONF_REPORT_FETCH_TIMEOUT` | `5m` | Maximum idle time while fetching a report from GMP. |
 | `OPENVASCONF_REPORT_MAX_XML_BYTES` | `67108864` | Maximum accepted report XML size in bytes. |
@@ -658,6 +657,13 @@ Authenticated JSON endpoints used by the web UI are:
 
 These endpoints require the browser session; mutating POST requests also require
 the CSRF token. They are not a separately versioned public API.
+
+Every GMP call opens and authenticates a new gvmd connection, so answers are
+reused briefly: the GMP version and operations for 15 seconds, drift for 30
+seconds, and scanners, scan configs, and port lists for one minute. A scan
+start or stop refreshes operations, a local reconciliation change refreshes
+drift, failures are never reused, and **Test Greenbone connection** always
+queries live.
 
 ### Query GMP directly
 
@@ -993,16 +999,20 @@ shown once; only its SHA-256 hash is stored. **Replace token** issues a new one
 and invalidates the old one at once, and **Revoke token** disables the endpoint.
 Both actions are recorded in the audit trail.
 
+The endpoint starts read-only. **Allow read and write** on the same page also
+offers the tools that change state, so an agent can do everything the console
+does; **Make read only** withdraws them. The switch applies to the next request
+of every client without a new token and is recorded in the audit trail.
+
 > [!NOTE]
 > **Upgrading from a version that read the token from the environment:**
 > `OPENVASCONF_MCP_TOKEN` and `OPENVASCONF_MCP_TOKEN_FILE` are ignored, and the
 > endpoint answers 404 until a token is generated here. Generate one after the
 > upgrade and update every MCP client; restarting with the old variables does
 > not restore access.
-
- Set
-`OPENVASCONF_MCP_ALLOW_WRITE=true` in the environment to also offer the tools
-that change state.
+>
+> `OPENVASCONF_MCP_ALLOW_WRITE` is ignored as well and logs a warning at
+> startup; choose read and write access on the **MCP** page instead.
 
 Register it in an MCP client as an HTTP server with a bearer header, for
 example:
@@ -1015,7 +1025,7 @@ claude mcp add --transport http openvasconf http://127.0.0.1:8080/mcp \
 | Group | Tools |
 |---|---|
 | Read-only (always offered) | `get_status`, `list_customers`, `get_customer`, `get_customer_history`, `get_customer_drift`, `preview_network_plan`, `list_options`, `list_operations`, `list_reports`, `get_report`, `compare_reports`, `list_findings`, `list_scan_alerts`, `list_audit_events`, `get_settings`, `get_updates_status`, `export_configuration`, `test_greenbone_connection`, `preview_customer`, `preview_import` |
-| Changes (`OPENVASCONF_MCP_ALLOW_WRITE=true`) | `sync_customers`, `refresh_reports`, `apply_customer`, `clone_customer`, `delete_customer`, `randomize_schedule`, `start_scan`, `stop_scan`, `annotate_finding`, `set_finding_state`, `acknowledge_scan_alert`, `retry_ticket`, `retry_failed_tickets`, `force_recreate_ticket`, `test_hookwise_connection`, `update_settings`, `apply_import`, `check_updates`, `refresh_feed`, `upgrade_stack`, `acknowledge_update`, `set_update_policy` |
+| Changes (read and write access) | `sync_customers`, `refresh_reports`, `apply_customer`, `clone_customer`, `delete_customer`, `randomize_schedule`, `start_scan`, `stop_scan`, `annotate_finding`, `set_finding_state`, `acknowledge_scan_alert`, `retry_ticket`, `retry_failed_tickets`, `force_recreate_ticket`, `test_hookwise_connection`, `update_ticket_settings`, `update_settings`, `apply_import`, `check_updates`, `refresh_feed`, `upgrade_stack`, `acknowledge_update`, `set_update_policy` |
 
 The **MCP** page also shows whether the endpoint is enabled, its URL, and which
 tools are currently offered.
@@ -1029,16 +1039,18 @@ exports in the web UI. `delete_customer` requires
 the customer's exact name as confirmation. Every call of a changing tool is
 written to the audit log with action `mcp_call`.
 
-Not available through MCP: generating or revoking the MCP token, the Hookwise
-endpoint, token, and encryption key,
-the admin password and sessions, raw GMP commands, and anything on the updater
+`update_ticket_settings` accepts a new Hookwise endpoint and bearer token but never
+returns them; `get_settings` leaves both out.
+
+Not available through MCP: the MCP token and access switch, reading the Hookwise
+endpoint and token, the encryption key, the admin password and sessions, raw GMP commands, and anything on the updater
 beyond its fixed operations.
 
 > [!WARNING]
 > Read tools send customer scope and findings to whichever model the MCP client
 > uses. Finding and report text comes from scanned hosts and can contain text
 > written to steer an agent (prompt injection); with write tools enabled, such
-> text could cause real changes. Keep `OPENVASCONF_MCP_ALLOW_WRITE=false`
+> text could cause real changes. Keep the endpoint read-only
 > unless an operator reviews each tool call, and keep the endpoint on loopback
 > or behind an authenticated HTTPS proxy.
 
@@ -1147,7 +1159,9 @@ and is also required when the upstream Compose topology itself changes.
 5. Run `docker compose -f deploy/greenbone-compose.yaml up -d`.
 6. Check `/health/ready`, logs, settings, and customer drift.
 7. If MCP was enabled through the environment before, generate a token on the
-   **MCP** page and update the clients (see [MCP server](#mcp-server)).
+   **MCP** page and update the clients, and select **Allow read and write**
+   there if `OPENVASCONF_MCP_ALLOW_WRITE=true` was set (see
+   [MCP server](#mcp-server)).
 
 SQLite migrations run automatically on startup. Do not downgrade against a
 database that has already received newer migrations unless that downgrade is

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -45,11 +46,13 @@ func newMCPTestApp(t *testing.T, token string, allowWrite bool) *mcpTestApp {
 			ScanConfigs: []gmp.Option{{ID: "config-1", Name: "Full and fast"}},
 			PortLists:   []gmp.Option{{ID: "ports-1", Name: "All IANA assigned TCP"}},
 		}},
-		Syncer:        syncer,
-		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
-		MCPAllowWrite: allowWrite,
+		Syncer: syncer,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.SetMCPAllowWrite(context.Background(), allowWrite); err != nil {
 		t.Fatal(err)
 	}
 	if token != "" {
@@ -379,6 +382,16 @@ func TestMCPPageListsTools(t *testing.T) {
 	}
 	if status := ping(); status != http.StatusOK {
 		t.Errorf("ping with generated token = %d, want 200", status)
+	}
+	// The access switch is read on every request, so it applies without a new token.
+	if body := readBody(t, postForm(t, app, "/mcp-server/access", url.Values{"write": {"on"}})); !strings.Contains(body, "Make read only") {
+		t.Errorf("access switch did not enable changes: %s", body)
+	}
+	if allow, err := app.repository.MCPAllowWrite(context.Background()); err != nil || !allow {
+		t.Errorf("stored access = %v, %v", allow, err)
+	}
+	if body := readBody(t, postForm(t, app, "/mcp-server/access", nil)); !strings.Contains(body, "Allow read and write") {
+		t.Errorf("access switch did not return to read only: %s", body)
 	}
 	if body := readBody(t, postForm(t, app, "/mcp-server/token/revoke", nil)); strings.Contains(body, match[1]) {
 		t.Error("token is shown again after the first page")

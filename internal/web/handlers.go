@@ -229,9 +229,11 @@ func (s *Server) status(ctx context.Context) statusResponse {
 }
 
 func (s *Server) greenboneStatus(ctx context.Context) (string, error) {
-	bounded, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	return s.greenbone.Ping(bounded)
+	return s.versionCache.get(ctx, gmpVersionTTL, func(ctx context.Context) (string, error) {
+		bounded, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		return s.greenbone.Ping(bounded)
+	})
 }
 
 func (s *Server) apiStatus(response http.ResponseWriter, request *http.Request) {
@@ -239,7 +241,7 @@ func (s *Server) apiStatus(response http.ResponseWriter, request *http.Request) 
 }
 
 func (s *Server) apiOptions(response http.ResponseWriter, request *http.Request) {
-	options, err := s.greenbone.Options(request.Context())
+	options, err := s.options(request.Context())
 	if err != nil {
 		writeJSON(response, http.StatusServiceUnavailable, map[string]string{
 			"error": "greenbone options unavailable",

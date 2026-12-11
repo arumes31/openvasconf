@@ -111,6 +111,11 @@ func (s *Server) mcp(response http.ResponseWriter, request *http.Request) {
 		http.Error(response, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	allowWrite, err := s.repository.MCPAllowWrite(request.Context())
+	if err != nil {
+		s.internalError(response, err)
+		return
+	}
 
 	var message rpcRequest
 	request.Body = http.MaxBytesReader(response, request.Body, 1<<20)
@@ -174,7 +179,7 @@ func (s *Server) mcp(response http.ResponseWriter, request *http.Request) {
 	case "tools/list":
 		tools := make([]map[string]any, 0, len(mcpTools))
 		for _, tool := range mcpTools {
-			if tool.write && !s.mcpAllowWrite {
+			if tool.write && !allowWrite {
 				continue
 			}
 			tools = append(tools, map[string]any{
@@ -190,7 +195,7 @@ func (s *Server) mcp(response http.ResponseWriter, request *http.Request) {
 		result = map[string]any{"tools": tools, "ttlMs": 300000, "cacheScope": "private"}
 	case "tools/call":
 		var failure *rpcError
-		if result, failure = s.mcpCall(request, message.Params.Name, message.Params.Arguments); failure != nil {
+		if result, failure = s.mcpCall(request, message.Params.Name, message.Params.Arguments, allowWrite); failure != nil {
 			writeRPC(response, http.StatusOK, message.ID, nil, failure)
 			return
 		}
@@ -255,12 +260,32 @@ func (s *Server) mcpTokenRevoke(response http.ResponseWriter, request *http.Requ
 	http.Redirect(response, request, "/mcp-server", http.StatusSeeOther)
 }
 
+// mcpAccessUpdate switches the endpoint between read-only and read-write; it
+// applies to the next request of every client, without a new token.
+func (s *Server) mcpAccessUpdate(response http.ResponseWriter, request *http.Request) {
+	allow := request.PostForm.Get("write") == "on"
+	if err := s.repository.SetMCPAllowWrite(request.Context(), allow); err != nil {
+		s.internalError(response, err)
+		return
+	}
+	outcome := "read-only"
+	if allow {
+		outcome = "read-write"
+	}
+	s.mcpAudit(request, "mcp_access", "access", outcome)
+	http.Redirect(response, request, "/mcp-server", http.StatusSeeOther)
+}
+
 func (s *Server) mcpTokenAudit(request *http.Request, outcome string) {
-	// The token already changed, so the record must not depend on the client staying connected.
+	s.mcpAudit(request, "mcp_token", "token", outcome)
+}
+
+func (s *Server) mcpAudit(request *http.Request, action, name, outcome string) {
+	// The setting already changed, so the record must not depend on the client staying connected.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(request.Context()), 5*time.Second)
 	defer cancel()
 	if err := s.repository.AddAuditEvent(ctx, store.AuditEvent{
-		Action: "mcp_token", ResourceKind: "mcp", ResourceName: "token", Detail: outcome,
+		Action: action, ResourceKind: "mcp", ResourceName: name, Detail: outcome,
 	}); err != nil {
 		s.logger.Error("recording mcp token audit event failed", "error", err)
 	}
@@ -276,6 +301,11 @@ func (s *Server) renderMCPPage(response http.ResponseWriter, request *http.Reque
 		s.internalError(response, err)
 		return
 	}
+	allowWrite, err := s.repository.MCPAllowWrite(request.Context())
+	if err != nil {
+		s.internalError(response, err)
+		return
+	}
 	enabled := hash != ""
 	scheme := "http"
 	if s.servedOverHTTPS(request) {
@@ -284,13 +314,13 @@ func (s *Server) renderMCPPage(response http.ResponseWriter, request *http.Reque
 	view := &mcpView{
 		Token:      token,
 		Enabled:    enabled,
-		AllowWrite: s.mcpAllowWrite,
+		AllowWrite: allowWrite,
 		Endpoint:   scheme + "://" + request.Host + "/mcp",
 	}
 	for _, tool := range mcpTools {
 		row := mcpToolView{Name: tool.name, Description: tool.description, Access: "read", Offered: enabled}
 		if tool.write {
-			row.Access, row.Offered = "change", enabled && s.mcpAllowWrite
+			row.Access, row.Offered = "change", enabled && allowWrite
 		}
 		if tool.destructive {
 			row.Access = "destructive"
@@ -330,14 +360,14 @@ func mcpHeaderMismatch(request *http.Request, message rpcRequest) string {
 
 // mcpCall runs one tool. Unknown or disabled tools are protocol errors; a
 // failed tool is a normal result with isError so the model can correct itself.
-func (s *Server) mcpCall(request *http.Request, name string, args mcpArgs) (map[string]any, *rpcError) {
+func (s *Server) mcpCall(request *http.Request, name string, args mcpArgs, allowWrite bool) (map[string]any, *rpcError) {
 	index := slices.IndexFunc(mcpTools, func(tool mcpTool) bool { return tool.name == name })
 	if index < 0 {
 		return nil, &rpcError{Code: rpcInvalidParams, Message: "Unknown tool: " + name}
 	}
 	tool := mcpTools[index]
-	if tool.write && !s.mcpAllowWrite {
-		return nil, &rpcError{Code: rpcInvalidParams, Message: "Tool " + name + " is disabled; set OPENVASCONF_MCP_ALLOW_WRITE=true to enable changes"}
+	if tool.write && !allowWrite {
+		return nil, &rpcError{Code: rpcInvalidParams, Message: "Tool " + name + " is disabled; allow changes on the MCP server page to enable it"}
 	}
 	if args == nil {
 		args = mcpArgs{}

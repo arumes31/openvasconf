@@ -58,8 +58,6 @@ type Config struct {
 	// HookwiseAllowInsecureHTTP permits a plain-http Hookwise endpoint, which
 	// sends the bearer token and finding details unencrypted.
 	HookwiseAllowInsecureHTTP bool
-	// MCPAllowWrite offers the MCP tools that change state.
-	MCPAllowWrite bool
 }
 
 func Load() (Config, error) {
@@ -177,11 +175,6 @@ func load() (Config, []error) {
 		problems = append(problems, err)
 	}
 
-	mcpAllowWrite, err := boolean("OPENVASCONF_MCP_ALLOW_WRITE", false)
-	if err != nil {
-		problems = append(problems, err)
-	}
-
 	hookwiseAllowHTTP, err := boolean("OPENVASCONF_HOOKWISE_ALLOW_INSECURE_HTTP", false)
 	if err != nil {
 		problems = append(problems, err)
@@ -213,7 +206,6 @@ func load() (Config, []error) {
 		HookwiseEncryptionKey:   hookwiseKey,
 
 		HookwiseAllowInsecureHTTP: hookwiseAllowHTTP,
-		MCPAllowWrite:             mcpAllowWrite,
 	}
 
 	return cfg, append(problems, cfg.validate()...)

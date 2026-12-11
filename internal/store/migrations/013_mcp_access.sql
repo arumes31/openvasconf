@@ -1,0 +1,1 @@
+ALTER TABLE settings ADD COLUMN mcp_allow_write INTEGER NOT NULL DEFAULT 0;

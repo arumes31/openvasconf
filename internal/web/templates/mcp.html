@@ -2,7 +2,7 @@
 <section class="hero-row"><div><p class="eyebrow">AGENT ACCESS</p><h1>MCP server</h1><p class="lede small">AI agents reach this console through the Model Context Protocol endpoint. Generate the bearer token here; only its hash is stored.</p></div></section>
 <section class="metric-grid">
   <article class="metric"><span>Endpoint</span><strong class="compact">{{if .MCP.Enabled}}ENABLED{{else}}DISABLED{{end}}</strong><small>{{if .MCP.Enabled}}POST {{.MCP.Endpoint}}{{else}}no token generated{{end}}</small></article>
-  <article class="metric"><span>Changing tools</span><strong class="compact">{{if and .MCP.Enabled .MCP.AllowWrite}}OFFERED{{else}}HIDDEN{{end}}</strong><small>OPENVASCONF_MCP_ALLOW_WRITE={{.MCP.AllowWrite}}</small></article>
+  <article class="metric"><span>Changing tools</span><strong class="compact">{{if and .MCP.Enabled .MCP.AllowWrite}}OFFERED{{else}}HIDDEN{{end}}</strong><small>{{if .MCP.AllowWrite}}read and write{{else}}read only{{end}}</small></article>
   <article class="metric"><span>Tools offered</span><strong class="compact">{{.MCP.Offered}} / {{len .MCP.Tools}}</strong><small>bearer token · tools only</small></article>
 </section>
 {{if .MCP.Enabled}}{{if .MCP.AllowWrite}}<p class="alert alert-warn" role="alert"><span>RISK</span>Finding text comes from scanned hosts and can steer an agent. With changing tools offered, review each tool call.</p>{{end}}{{end}}
@@ -14,6 +14,11 @@
     <form method="post" action="/mcp-server/token"{{if .MCP.Enabled}} data-confirm="Replace the MCP token? Clients using the current token stop working."{{end}}><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="primary" type="submit">{{if .MCP.Enabled}}Replace token{{else}}Generate token{{end}}</button></form>
     {{if .MCP.Enabled}}<form method="post" action="/mcp-server/token/revoke" data-confirm="Disable the MCP endpoint and revoke the token?"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="danger" type="submit">Revoke token</button></form>{{end}}
   </div>
+</section>
+<section class="panel">
+  <div class="section-heading"><div><p class="eyebrow">ACCESS</p><h2>Allowed changes</h2></div></div>
+  <p class="lede small">{{if .MCP.AllowWrite}}Agents can read everything and make every change the console offers, including deleting customers, starting scans, and upgrading the stack. Each change is audited.{{else}}Agents can read everything but change nothing.{{end}} The switch applies to the next request of every client.</p>
+  <form method="post" action="/mcp-server/access"{{if not .MCP.AllowWrite}} data-confirm="Allow MCP clients to change customers, scans, findings, and settings?"{{end}}><input type="hidden" name="csrf_token" value="{{.CSRFToken}}">{{if not .MCP.AllowWrite}}<input type="hidden" name="write" value="on">{{end}}<div class="button-row"><button class="{{if .MCP.AllowWrite}}primary{{else}}danger{{end}}" type="submit">{{if .MCP.AllowWrite}}Make read only{{else}}Allow read and write{{end}}</button></div></form>
 </section>
 <section class="panel table-panel">
   <div class="section-heading"><div><p class="eyebrow">TOOL CATALOG</p><h2>Tools</h2></div></div>

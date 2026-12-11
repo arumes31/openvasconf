@@ -19,8 +19,8 @@ import (
 
 type mcpCallFunc = func(ctx context.Context, s *Server, args mcpArgs) (any, error)
 
-// mcpTool is one MCP tool. Tools marked write are offered only when
-// OPENVASCONF_MCP_ALLOW_WRITE is set, and each of their calls is audited.
+// mcpTool is one MCP tool. Tools marked write are offered only when changes
+// are allowed on the MCP page, and each of their calls is audited.
 type mcpTool struct {
 	name        string
 	description string
@@ -197,7 +197,7 @@ var mcpTools = []mcpTool{
 		name:        "list_options",
 		description: "Scanners, scan configurations, and port lists available in Greenbone, with the IDs used for overrides and settings.",
 		call: func(ctx context.Context, s *Server, _ mcpArgs) (any, error) {
-			return s.greenbone.Options(ctx)
+			return s.options(ctx)
 		},
 	},
 	{
@@ -621,6 +621,18 @@ var mcpTools = []mcpTool{
 			}
 			return via((*Server).settingsUpdate)(ctx, s, args)
 		},
+	},
+	{
+		name:        "update_ticket_settings",
+		description: "Configure ticket delivery to Hookwise: enable or disable it and set the webhook endpoint and bearer token. The stored token is kept when token is omitted and the endpoint host is unchanged.",
+		input: []mcpField{
+			req("enabled", "boolean", "Deliver ticket events."),
+			req("endpoint", "string", "HTTPS webhook URL; empty clears it."),
+			opt("token", "string", "New bearer token; omit to keep the stored one."),
+		},
+		write:       true,
+		destructive: true,
+		call:        via((*Server).hookwiseSettingsUpdate),
 	},
 	{
 		name:        "apply_import",

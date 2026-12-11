@@ -144,6 +144,7 @@ type operationsView struct {
 	Tasks       []gmp.TaskStatus `json:"tasks"`
 	ActiveTasks []gmp.TaskStatus `json:"active_tasks"`
 	Error       string           `json:"error,omitempty"`
+	CheckedAt   time.Time        `json:"checked_at"`
 }
 
 func (s *Server) render(
