@@ -256,7 +256,10 @@ func (s *Server) mcpTokenRevoke(response http.ResponseWriter, request *http.Requ
 }
 
 func (s *Server) mcpTokenAudit(request *http.Request, outcome string) {
-	if err := s.repository.AddAuditEvent(request.Context(), store.AuditEvent{
+	// The token already changed, so the record must not depend on the client staying connected.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(request.Context()), 5*time.Second)
+	defer cancel()
+	if err := s.repository.AddAuditEvent(ctx, store.AuditEvent{
 		Action: "mcp_token", ResourceKind: "mcp", ResourceName: "token", Detail: outcome,
 	}); err != nil {
 		s.logger.Error("recording mcp token audit event failed", "error", err)

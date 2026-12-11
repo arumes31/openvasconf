@@ -430,7 +430,7 @@ and all active customers. Import is validate-and-preview-before-apply with these
 limits:
 
 - 1 MiB upload;
-- 500 customers per document;
+- 5,000 customers per document;
 - 2,000 network definitions per customer;
 - JSON version `1` only;
 - unknown JSON fields are rejected.
@@ -990,7 +990,16 @@ only) and speaks protocol revisions `2026-07-28`, `2025-11-25`, and
 Open the **MCP** page in the web UI and select **Generate token**. The token is
 shown once; only its SHA-256 hash is stored. **Replace token** issues a new one
 and invalidates the old one at once, and **Revoke token** disables the endpoint.
-Both actions are recorded in the audit trail. Set
+Both actions are recorded in the audit trail.
+
+> [!NOTE]
+> **Upgrading from a version that read the token from the environment:**
+> `OPENVASCONF_MCP_TOKEN` and `OPENVASCONF_MCP_TOKEN_FILE` are ignored, and the
+> endpoint answers 404 until a token is generated here. Generate one after the
+> upgrade and update every MCP client; restarting with the old variables does
+> not restore access.
+
+ Set
 `OPENVASCONF_MCP_ALLOW_WRITE=true` in the environment to also offer the tools
 that change state.
 
@@ -1134,6 +1143,8 @@ and is also required when the upstream Compose topology itself changes.
 4. Run `docker compose -f deploy/greenbone-compose.yaml pull`.
 5. Run `docker compose -f deploy/greenbone-compose.yaml up -d`.
 6. Check `/health/ready`, logs, settings, and customer drift.
+7. If MCP was enabled through the environment before, generate a token on the
+   **MCP** page and update the clients (see [MCP server](#mcp-server)).
 
 SQLite migrations run automatically on startup. Do not downgrade against a
 database that has already received newer migrations unless that downgrade is
