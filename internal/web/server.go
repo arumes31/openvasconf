@@ -33,6 +33,8 @@ type Repository interface {
 	CustomerKeys(ctx context.Context) ([]store.CustomerKey, error)
 	MCPTokenHash(ctx context.Context) (string, error)
 	SetMCPTokenHash(ctx context.Context, hash string) error
+	MCPAllowWrite(ctx context.Context) (bool, error)
+	SetMCPAllowWrite(ctx context.Context, allow bool) error
 	ListCustomers(ctx context.Context, query store.CustomerQuery) ([]customer.Customer, error)
 	CreateCustomer(ctx context.Context, value customer.Customer) error
 	UpdateCustomer(ctx context.Context, value customer.Customer) error
@@ -101,9 +103,6 @@ type Options struct {
 	// Export limits; zero values select the defaults (100k rows, 50MB).
 	ExportMaxRows  int
 	ExportMaxBytes int64
-	// MCPAllowWrite offers the MCP tools that change state. The bearer token
-	// itself is generated on the MCP page and stored hashed.
-	MCPAllowWrite bool
 }
 
 const (
@@ -132,7 +131,9 @@ type Server struct {
 	pendingImports      map[string]pendingImport
 	healthMu            sync.Mutex
 	healthCache         *healthStrip
-	mcpAllowWrite       bool
+	healthRefreshing    bool
+	versionCache        gmpCache[string]
+	optionsCache        gmpCache[gmp.Options]
 	mcpLimiter          *loginLimiter
 }
 
@@ -239,7 +240,6 @@ func New(options Options) (*Server, error) {
 		exportMaxBytes:      exportMaxBytes,
 		loginLimiter:        newLoginLimiter(),
 		previewKey:          previewKey,
-		mcpAllowWrite:       options.MCPAllowWrite,
 		mcpLimiter:          newLoginLimiter(),
 	}, nil
 }
@@ -279,6 +279,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /mcp-server", s.requireAuth(http.HandlerFunc(s.mcpPage)))
 	mux.Handle("POST /mcp-server/token", s.requireAuth(http.HandlerFunc(s.mcpTokenGenerate)))
 	mux.Handle("POST /mcp-server/token/revoke", s.requireAuth(http.HandlerFunc(s.mcpTokenRevoke)))
+	mux.Handle("POST /mcp-server/access", s.requireAuth(http.HandlerFunc(s.mcpAccessUpdate)))
 	mux.Handle("POST /sync", s.requireAuth(http.HandlerFunc(s.synchronize)))
 	mux.Handle("POST /sync-selected", s.requireAuth(http.HandlerFunc(s.synchronizeSelected)))
 	mux.Handle("GET /export", s.requireAuth(http.HandlerFunc(s.exportConfiguration)))

@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -314,12 +316,31 @@ type observedRequest struct {
 
 func fakeClient(t *testing.T, responses []string, requests chan<- observedRequest) *Client {
 	t.Helper()
-	responseIndex := 0
+	var mu sync.Mutex
+	used := make([]bool, len(responses))
+	// Each response is used once. A command gets the first unused response named
+	// after it, so parallel calls can arrive in any order; otherwise the next one.
+	respond := func(command string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		pick := slices.IndexFunc(responses, func(response string) bool {
+			return strings.HasPrefix(response, "<"+command+"_response")
+		})
+		for index, response := range responses {
+			if pick >= 0 && index < pick {
+				continue
+			}
+			if !used[index] && (pick < 0 || strings.HasPrefix(response, "<"+command+"_response")) {
+				used[index] = true
+				return response
+			}
+		}
+		t.Errorf("no unused fake response for %s", command)
+		return ""
+	}
 	dial := func(_ context.Context, _, _ string) (net.Conn, error) {
 		clientSide, serverSide := net.Pipe()
-		response := responses[responseIndex]
-		responseIndex++
-		go serveFakeGMP(t, serverSide, response, requests)
+		go serveFakeGMP(t, serverSide, respond, requests)
 		return clientSide, nil
 	}
 	return NewWithDialer("admin", "secret", time.Second, dial)
@@ -328,7 +349,7 @@ func fakeClient(t *testing.T, responses []string, requests chan<- observedReques
 func serveFakeGMP(
 	t *testing.T,
 	connection net.Conn,
-	response string,
+	respond func(command string) string,
 	requests chan<- observedRequest,
 ) {
 	t.Helper()
@@ -362,7 +383,7 @@ func serveFakeGMP(
 		if requests != nil {
 			requests <- observedRequest{Name: request.XMLName.Local, XML: string(encoded)}
 		}
-		_, _ = connection.Write([]byte(response))
+		_, _ = connection.Write([]byte(respond(request.XMLName.Local)))
 	}
 }
 

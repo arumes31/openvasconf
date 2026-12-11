@@ -20,7 +20,7 @@ func (s *Server) settingsPage(response http.ResponseWriter, request *http.Reques
 		s.internalError(response, err)
 		return
 	}
-	options, optionsError := s.greenbone.Options(request.Context())
+	options, optionsError := s.options(request.Context())
 	data := pageData{
 		Title:         "Greenbone settings",
 		Authenticated: true,
@@ -57,7 +57,7 @@ func (s *Server) hookwiseSettingsUpdate(response http.ResponseWriter, request *h
 			s.internalError(response, settingsErr)
 			return
 		}
-		options, _ := s.greenbone.Options(request.Context())
+		options, _ := s.options(request.Context())
 		s.renderSettingsError(response, request, settings, options, err)
 		return
 	}
@@ -110,7 +110,7 @@ func (s *Server) settingsUpdate(response http.ResponseWriter, request *http.Requ
 		s.internalError(response, err)
 		return
 	}
-	options, err := s.greenbone.Options(request.Context())
+	options, err := s.options(request.Context())
 	if err != nil {
 		s.renderSettingsError(response, request, settings, gmp.Options{}, err)
 		return
