@@ -33,6 +33,9 @@ type gmpCache[T any] struct {
 	value   T
 	loaded  time.Time
 	pending *gmpLoad[T]
+	// generation changes on reset, so a load started before it neither
+	// publishes its answer nor clears a newer pending load.
+	generation uint64
 }
 
 type gmpLoad[T any] struct {
@@ -52,15 +55,18 @@ func (c *gmpCache[T]) get(ctx context.Context, ttl time.Duration, load func(cont
 	if call == nil {
 		call = &gmpLoad[T]{done: make(chan struct{})}
 		c.pending = call
+		generation := c.generation
 		go func() {
 			loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gmpLoadTimeout)
 			defer cancel()
 			call.value, call.err = load(loadCtx)
 			c.mu.Lock()
-			if call.err == nil {
-				c.value, c.loaded = call.value, time.Now()
+			if generation == c.generation {
+				if call.err == nil {
+					c.value, c.loaded = call.value, time.Now()
+				}
+				c.pending = nil
 			}
-			c.pending = nil
 			c.mu.Unlock()
 			close(call.done)
 		}()
@@ -77,7 +83,8 @@ func (c *gmpCache[T]) get(ctx context.Context, ttl time.Duration, load func(cont
 
 func (c *gmpCache[T]) reset() {
 	c.mu.Lock()
-	c.loaded = time.Time{}
+	c.loaded, c.pending = time.Time{}, nil
+	c.generation++
 	c.mu.Unlock()
 }
 

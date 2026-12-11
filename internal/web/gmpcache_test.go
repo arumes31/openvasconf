@@ -56,3 +56,27 @@ func TestGMPCacheWaitersShareOneLoadAndCanGiveUp(t *testing.T) {
 		t.Fatalf("value=%q calls=%d, want the shared load's answer from one call", value, calls.Load())
 	}
 }
+
+func TestGMPCacheResetDropsInFlightLoad(t *testing.T) {
+	var cache gmpCache[string]
+	release := make(chan struct{})
+	started := make(chan struct{})
+	go func() {
+		_, _ = cache.get(context.Background(), time.Minute, func(context.Context) (string, error) {
+			close(started)
+			<-release
+			return "before", nil
+		})
+	}()
+	<-started
+	cache.reset()
+	fresh := func(context.Context) (string, error) { return "after", nil }
+	if value, _ := cache.get(context.Background(), time.Minute, fresh); value != "after" {
+		t.Fatalf("after reset = %q, want a new load", value)
+	}
+	close(release)
+	time.Sleep(10 * time.Millisecond)
+	if value, _ := cache.get(context.Background(), time.Minute, fresh); value != "after" {
+		t.Fatalf("old load published %q after a reset", value)
+	}
+}
