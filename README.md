@@ -429,7 +429,7 @@ new Greenbone objects are created under the clone's own ownership markers.
 and all active customers. Import is validate-and-preview-before-apply with these
 limits:
 
-- 1 MiB upload;
+- 16 MiB upload (an export takes about 700 bytes per customer);
 - 5,000 customers per document;
 - 2,000 network definitions per customer;
 - JSON version `1` only;
@@ -438,7 +438,8 @@ limits:
 Existing customers match by ID, or by case-insensitive name when the imported ID
 is empty. Omitted customers are never deleted. The preview rejects a customer
 whose ID or name belongs to a deleted customer, and a confirmed preview can be
-applied only once. Import is not a restore of deleted
+applied only once. The validated document is held in memory until it is
+applied, for at most 15 minutes, and is lost on restart. Import is not a restore of deleted
 local rows and does not include credentials, sessions, history, ownership
 mappings, or Greenbone reports.
 
@@ -1022,7 +1023,9 @@ tools are currently offered.
 The tools call the same handlers as the web UI, so validation, ownership checks,
 and the reviewed two-step flow are identical: `preview_customer` returns a
 signed token that `apply_customer` must present within 15 minutes, and
-`preview_import`/`apply_import` work the same way. `delete_customer` requires
+`preview_import`/`apply_import` work the same way; through MCP the document is
+limited by the 1 MiB request size (about 1,400 customers), so import larger
+exports in the web UI. `delete_customer` requires
 the customer's exact name as confirmation. Every call of a changing tool is
 written to the audit log with action `mcp_call`.
 
@@ -1058,7 +1061,7 @@ like logins, and request bodies are limited to 1 MiB. Tool results larger than
   limited separately instead of sharing the proxy address.
 - Cookies are `HttpOnly` and `SameSite=Strict`; POST forms use a double-submit
   CSRF token, which is replaced at login and logout, and request bodies are
-  limited to 1 MiB.
+  limited to 1 MiB, except an import upload by a signed-in operator (16 MiB).
 - Responses set a restrictive Content Security Policy, deny framing, disable
   MIME sniffing, and use `Cache-Control: no-store`.
 - The default Compose port is host-loopback only. For remote access, place the

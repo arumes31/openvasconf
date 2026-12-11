@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"regexp"
@@ -122,65 +123,101 @@ func TestImportPreviewRejectsMissingAndInvalidFiles(t *testing.T) {
 		t.Fatalf("invalid-file response = %s", body)
 	}
 	response = postForm(t, app, "/import/apply", mapValues(map[string]string{"preview_token": "invalid"}))
-	if body := readBody(t, response); !strings.Contains(body, "import confirmation is invalid") {
+	if body := readBody(t, response); !strings.Contains(body, "import confirmation is invalid, expired, or already used") {
 		t.Fatalf("invalid-token response = %s", body)
 	}
 }
 
-func TestImportTokenValidation(t *testing.T) {
+func TestImportConfirmationIsSingleUseAndBounded(t *testing.T) {
 	t.Parallel()
 
 	server := &Server{}
-	document := customer.ExportDocument{
-		Version: customer.ExportVersion, Timezone: "UTC",
-		SchedulePolicy: customer.SchedulePolicy{Weekdays: []int{1}, StartMinute: 0, EndMinute: 1439},
-	}
-	valid, err := server.signImport(importEnvelope{Document: document, ExpiresAt: time.Now().Add(time.Minute)})
+	document := customer.ExportDocument{Version: customer.ExportVersion, Timezone: "UTC"}
+	token, err := server.holdImport(document)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var destination importEnvelope
-	if err := server.verifyImport(valid, &destination); err != nil {
-		t.Fatalf("verifyImport(valid) error = %v", err)
+	if _, err := server.takeImport(token); err != nil {
+		t.Fatalf("takeImport(first) error = %v", err)
 	}
-	for _, test := range []struct {
-		name  string
-		token func() string
-	}{
-		{name: "missing parts", token: func() string { return "invalid" }},
-		{name: "bad payload encoding", token: func() string { return "!.AA" }},
-		{name: "bad signature encoding", token: func() string { return "AA.!" }},
-		{name: "wrong signature", token: func() string {
-			parts := strings.Split(valid, ".")
-			replacement := "A"
-			if parts[1][0] == 'A' {
-				replacement = "B"
-			}
-			parts[1] = replacement + parts[1][1:]
-			return strings.Join(parts, ".")
-		}},
-		{name: "expired", token: func() string {
-			token, signErr := server.signImport(importEnvelope{Document: document, ExpiresAt: time.Now().Add(-time.Minute)})
-			if signErr != nil {
-				t.Fatal(signErr)
-			}
-			return token
-		}},
-		{name: "invalid document", token: func() string {
-			invalid := document
-			invalid.Version = 999
-			token, signErr := server.signImport(importEnvelope{Document: invalid, ExpiresAt: time.Now().Add(time.Minute)})
-			if signErr != nil {
-				t.Fatal(signErr)
-			}
-			return token
-		}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if err := server.verifyImport(test.token(), &importEnvelope{}); err == nil {
-				t.Fatal("verifyImport() error = nil")
-			}
+	if _, err := server.takeImport(token); err == nil {
+		t.Error("takeImport(second) accepted a used confirmation")
+	}
+	if _, err := server.takeImport("unknown"); err == nil {
+		t.Error("takeImport(unknown) error = nil")
+	}
+
+	expired, err := server.holdImport(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.pendingImports[expired] = pendingImport{document: document, expiresAt: time.Now().Add(-time.Second)}
+	if _, err := server.takeImport(expired); err == nil {
+		t.Error("takeImport(expired) error = nil")
+	}
+
+	tokens := make([]string, 0, maxPendingImports+1)
+	for range maxPendingImports + 1 {
+		held, holdErr := server.holdImport(document)
+		if holdErr != nil {
+			t.Fatal(holdErr)
+		}
+		tokens = append(tokens, held)
+		time.Sleep(time.Millisecond)
+	}
+	if len(server.pendingImports) != maxPendingImports {
+		t.Fatalf("pending imports = %d, want %d", len(server.pendingImports), maxPendingImports)
+	}
+	if _, err := server.takeImport(tokens[0]); err == nil {
+		t.Error("the oldest pending import was not dropped")
+	}
+	if _, err := server.takeImport(tokens[len(tokens)-1]); err != nil {
+		t.Errorf("newest pending import error = %v", err)
+	}
+}
+
+func TestImportAcceptsLargeExportOnlyWhenSignedIn(t *testing.T) {
+	app := newTestWebApp(t)
+	document := customer.ExportDocument{
+		Version: customer.ExportVersion, Timezone: "UTC",
+		SchedulePolicy: customer.SchedulePolicy{Weekdays: []int{1, 2, 3, 4, 5}, StartMinute: 0, EndMinute: 1439},
+	}
+	for index := range 2500 {
+		document.Customers = append(document.Customers, customer.ExportCustomer{
+			Name: fmt.Sprintf("bulk-import-%04d", index), Description: strings.Repeat("d", 200),
+			Networks:        []string{fmt.Sprintf("10.%d.%d.0/24", index/256, index%256)},
+			ScheduleWeekday: 1, ScheduleMinute: 60, Timezone: "UTC",
 		})
+	}
+	payload, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(payload) <= 1<<20 {
+		t.Fatalf("payload = %d bytes, want more than 1 MiB", len(payload))
+	}
+
+	// Before login the normal 1 MiB limit applies.
+	if response, getErr := app.client.Get(app.server.URL + "/login"); getErr != nil {
+		t.Fatal(getErr)
+	} else {
+		_ = readBody(t, response)
+	}
+	if response := postImportFile(t, app, payload); response.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Errorf("anonymous large upload status = %d, want 413", response.StatusCode)
+	}
+	login(t, app)
+	response := postImportFile(t, app, payload)
+	body := readBody(t, response)
+	match := importPreviewTokenPattern.FindStringSubmatch(body)
+	if response.StatusCode != http.StatusOK || len(match) != 2 || len(match[1]) > 64 {
+		t.Fatalf("large import preview status = %d, token %q", response.StatusCode, match)
+	}
+	response = postForm(t, app, "/import/apply", mapValues(map[string]string{"preview_token": match[1]}))
+	_ = readBody(t, response)
+	values, err := app.repository.Customers(t.Context(), false)
+	if err != nil || len(values) != 2500 {
+		t.Fatalf("customers after large import = %d, error %v", len(values), err)
 	}
 }
 
