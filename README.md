@@ -1017,7 +1017,8 @@ signed token that `apply_customer` must present within 15 minutes, and
 the customer's exact name as confirmation. Every call of a changing tool is
 written to the audit log with action `mcp_call`.
 
-Not available through MCP: the Hookwise endpoint, token, and encryption key,
+Not available through MCP: generating or revoking the MCP token, the Hookwise
+endpoint, token, and encryption key,
 the admin password and sessions, raw GMP commands, and anything on the updater
 beyond its fixed operations.
 
@@ -1156,9 +1157,21 @@ explicitly documented and tested.
 
 ## Development
 
+### Technology stack
+
+| Layer | Technology |
+|---|---|
+| Language | Go 1.27.5, standard library HTTP server and `html/template` |
+| Storage | Embedded SQLite through `modernc.org/sqlite` (pure Go, no cgo), versioned SQL migrations |
+| Scanner API | Greenbone Management Protocol (GMP) over the `gvmd` Unix socket |
+| Frontend | Server-rendered HTML, one local stylesheet and one script minified with esbuild; no CDN and no framework |
+| Agent API | Model Context Protocol over Streamable HTTP, implemented without an SDK |
+| Packaging | Non-root Alpine images, Docker Compose deployment, isolated updater helper |
+| Dependencies | `golang.org/x/crypto` (bcrypt) and `modernc.org/sqlite` are the only direct Go modules |
+
 ### Toolchain
 
-- Go version from [`go.mod`](go.mod) (currently Go 1.26)
+- Go version from [`go.mod`](go.mod) (currently Go 1.27.5)
 - Docker with BuildKit/Buildx
 - Node.js 24 and npm only when reproducing the minified browser asset locally
 
@@ -1203,6 +1216,21 @@ feed-dependent objects, socket permissions, routing, schedules, and real scan
 execution. The repository test suite is maintained at the recommended 70%
 statement-coverage level; use the coverage commands above to verify the exact
 value for the checked-out revision.
+
+### Coding standards
+
+- Format with `gofmt`; `go vet` and `golangci-lint` must report nothing.
+- Wrap errors with context (`fmt.Errorf("doing x: %w", err)`) and return them;
+  log once, at the HTTP or background-loop boundary.
+- SQL is always parameterized. Dynamic parts come from fixed allowlists.
+- Every state-changing browser route is a `POST` behind the session and CSRF
+  middleware; templates rely on `html/template` escaping only.
+- Behavior changes come with a test in the same package. Tests use a real
+  SQLite file in a temporary directory and fakes for Greenbone.
+- Use synthetic customer names and addresses in code, tests, and commits (see
+  [`AGENTS.md`](AGENTS.md)).
+- Work on a branch and open a pull request; `main` only moves through reviewed,
+  green pull requests.
 
 ### Frontend asset
 

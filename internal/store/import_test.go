@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"testing"
 
 	"openvasconf/internal/customer"
@@ -114,5 +115,22 @@ func TestStoreApplyImportRollsBackInvalidInput(t *testing.T) {
 	}
 	if gotSettings.Timezone == "UTC" {
 		t.Error("settings update was not rolled back")
+	}
+}
+
+func TestCustomersReturnsEveryRow(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	database := openTestStore(t)
+	for index := range 205 {
+		value := testCustomer(t, fmt.Sprintf("bulk-%03d", index), []string{"10.60.0.1"})
+		if err := database.CreateCustomer(ctx, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	values, err := database.Customers(ctx, false)
+	if err != nil || len(values) != 205 {
+		t.Fatalf("Customers() = %d rows, error %v; want 205", len(values), err)
 	}
 }

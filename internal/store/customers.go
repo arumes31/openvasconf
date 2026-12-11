@@ -159,7 +159,8 @@ func (s *Store) Customer(ctx context.Context, customerID string) (customer.Custo
 }
 
 func (s *Store) Customers(ctx context.Context, includeDeleted bool) ([]customer.Customer, error) {
-	return s.ListCustomers(ctx, CustomerQuery{IncludeDeleted: includeDeleted})
+	// Reconciliation and export must see every customer, so no paging limit.
+	return s.ListCustomers(ctx, CustomerQuery{IncludeDeleted: includeDeleted, Limit: -1})
 }
 
 // CustomerKey identifies one customer row, deleted or not.
@@ -228,7 +229,8 @@ func (s *Store) ListCustomers(
 	}
 	query += ", name COLLATE NOCASE"
 	limit := filter.Limit
-	if limit <= 0 || limit > 500 {
+	// A negative limit means no limit, which is also how SQLite reads LIMIT -1.
+	if limit == 0 || limit > 500 {
 		limit = 200
 	}
 	query += " LIMIT ?"

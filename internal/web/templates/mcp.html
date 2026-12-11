@@ -11,8 +11,8 @@
   <div class="section-heading"><div><p class="eyebrow">BEARER TOKEN</p><h2>Access token</h2></div></div>
   <p class="lede small">{{if .MCP.Enabled}}A token is active. Generating a new one replaces it at once, and clients using the old token stop working.{{else}}The endpoint is disabled until a token is generated.{{end}} The token is as powerful as the admin password; send it only over loopback or HTTPS.</p>
   <div class="button-row">
-    <form method="post" action="/mcp-server/token"{{if .MCP.Enabled}} data-confirm="Replace the MCP token? Clients using the current token stop working."{{end}}><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button type="submit">{{if .MCP.Enabled}}Replace token{{else}}Generate token{{end}}</button></form>
-    {{if .MCP.Enabled}}<form method="post" action="/mcp-server/token/revoke" data-confirm="Disable the MCP endpoint and revoke the token?"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="secondary" type="submit">Revoke token</button></form>{{end}}
+    <form method="post" action="/mcp-server/token"{{if .MCP.Enabled}} data-confirm="Replace the MCP token? Clients using the current token stop working."{{end}}><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="primary" type="submit">{{if .MCP.Enabled}}Replace token{{else}}Generate token{{end}}</button></form>
+    {{if .MCP.Enabled}}<form method="post" action="/mcp-server/token/revoke" data-confirm="Disable the MCP endpoint and revoke the token?"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="danger" type="submit">Revoke token</button></form>{{end}}
   </div>
 </section>
 <section class="panel table-panel">
