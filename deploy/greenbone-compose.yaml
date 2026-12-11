@@ -326,7 +326,7 @@ services:
       - ospd-openvas
 
   openvasconf:
-    image: "${OPENVASCONF_IMAGE:-ghcr.io/arumes31/openvasconf:edge}"
+    image: "${OPENVASCONF_IMAGE:-ghcr.io/arumes31/openvasconf:latest}"
     restart: unless-stopped
     init: true
     user: "1001:1001"

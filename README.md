@@ -307,7 +307,7 @@ $env:OPENVASCONF_IMAGE = `
   'ghcr.io/arumes31/openvasconf@sha256:REPLACE_WITH_DIGEST'
 ```
 
-The default `edge` tag is intended only for testing. If the package is private,
+The default `latest` tag follows `main` and is intended only for testing. If the package is private,
 authenticate first with `docker login ghcr.io`.
 
 ### 4. Wait for Greenbone feeds
@@ -1283,7 +1283,7 @@ node scripts/check-npm-licenses.mjs
 
 ## GitHub automation and releases
 
-The repository includes seven fail-closed workflows:
+The repository includes these workflows:
 
 - **CI** checks formatting, vet, golangci-lint, shuffled/repeated/race tests,
   coverage, deterministic minification, and the final runtime image.
@@ -1300,6 +1300,11 @@ The repository includes seven fail-closed workflows:
   no-cache image scan at 03:17 UTC each Monday or by manual dispatch.
 
 - **Secret scanning** checks repository history with a pinned Gitleaks version.
+- **Pull request title** requires a Conventional Commits title, because squash
+  merges use it as the commit subject.
+- **Stale issues and pull requests** labels items without activity for 60 days
+  and closes them 14 days later; `pinned`, `security`, Dependabot, and draft
+  items are exempt.
 - **GHCR cleanup** is manual, defaults to dry-run, and targets only old untagged
   application/updater manifests while preserving children of retained image indexes.
 
@@ -1309,9 +1314,9 @@ and groups related updates.
 
 ### Publication rules
 
-- The default branch publishes `edge` and `sha-<full-commit>`.
-- A stable `v1.2.3` tag publishes `1.2.3`, `1.2`, `1`, `latest`, and the SHA tag.
-- Prereleases do not move `latest`.
+- The default branch publishes `latest`, `edge`, and `sha-<full-commit>`.
+- A `v1.2.3` tag publishes `1.2.3`, `1.2`, `1`, and the SHA tag; pin a version
+  tag or digest for a fixed release.
 - Pull requests validate only; they never log in, publish, sign, or attest.
 
 Publication calls the required CI, Security, and Supply chain workflows. It
