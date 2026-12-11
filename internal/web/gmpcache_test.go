@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -27,5 +28,31 @@ func TestGMPCacheReusesOnlySuccessfulAnswers(t *testing.T) {
 	}
 	if value, _ := cache.get(context.Background(), 0, load("23.1", nil)); value != "23.1" || calls != 3 {
 		t.Fatalf("expired: value=%q calls=%d, want a new load", value, calls)
+	}
+}
+
+func TestGMPCacheWaitersShareOneLoadAndCanGiveUp(t *testing.T) {
+	var cache gmpCache[string]
+	release := make(chan struct{})
+	var calls atomic.Int32
+	slow := func(context.Context) (string, error) {
+		calls.Add(1)
+		<-release
+		return "22.4", nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := cache.get(ctx, time.Minute, slow); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waiter error = %v, want its own deadline", err)
+	}
+	waited := make(chan string)
+	go func() {
+		value, _ := cache.get(context.Background(), time.Minute, slow)
+		waited <- value
+	}()
+	time.Sleep(10 * time.Millisecond)
+	close(release)
+	if value := <-waited; value != "22.4" || calls.Load() != 1 {
+		t.Fatalf("value=%q calls=%d, want the shared load's answer from one call", value, calls.Load())
 	}
 }

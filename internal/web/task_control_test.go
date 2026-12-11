@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,6 +24,8 @@ type fakeTaskControlGreenbone struct {
 	stopped  []string
 	tasks    []gmp.TaskStatus
 	comments map[string]string
+	inspects atomic.Int32
+	taskList atomic.Int32
 }
 
 func (f *fakeTaskControlGreenbone) Feeds(context.Context) ([]gmp.Feed, error) {
@@ -30,6 +33,7 @@ func (f *fakeTaskControlGreenbone) Feeds(context.Context) ([]gmp.Feed, error) {
 }
 
 func (f *fakeTaskControlGreenbone) Tasks(context.Context) ([]gmp.TaskStatus, error) {
+	f.taskList.Add(1)
 	return f.tasks, nil
 }
 
@@ -47,6 +51,7 @@ func (f *fakeTaskControlGreenbone) InspectResource(
 	_,
 	resourceID string,
 ) (gmp.ResourceDetails, error) {
+	f.inspects.Add(1)
 	return gmp.ResourceDetails{ID: resourceID, Comment: f.comments[resourceID]}, nil
 }
 
@@ -223,5 +228,57 @@ func testOptions() gmp.Options {
 		Scanners:    []gmp.Option{{ID: "scanner-1", Name: "OpenVAS Default"}},
 		ScanConfigs: []gmp.Option{{ID: "config-1", Name: "Full and fast"}},
 		PortLists:   []gmp.Option{{ID: "ports-1", Name: "All IANA assigned TCP"}},
+	}
+}
+
+func TestOperationsAndDriftAreCached(t *testing.T) {
+	marker := "openvasconf:v1;customer=customer-task-control"
+	greenbone := &fakeTaskControlGreenbone{
+		fakeGreenbone: fakeGreenbone{options: testOptions()},
+		tasks:         []gmp.TaskStatus{{ID: "gvm-task-1", Status: "Done"}},
+		comments:      map[string]string{"gvm-task-1": marker},
+	}
+	app := newTaskControlApp(t, greenbone)
+	created := seedManagedTask(t, app, marker)
+	login(t, app)
+	get := func(path string) string {
+		t.Helper()
+		response, err := app.client.Get(app.server.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return readBody(t, response)
+	}
+
+	get("/api/operations")
+	get("/api/operations")
+	if calls := greenbone.taskList.Load(); calls != 1 {
+		t.Errorf("task queries after two loads = %d, want 1", calls)
+	}
+	postForm(t, app, "/customers/"+created.ID+"/tasks/task/PrivateIP/1/start", nil)
+	started := greenbone.taskList.Load() // the customer page after the redirect lists tasks too
+	get("/api/operations")
+	if calls := greenbone.taskList.Load() - started; calls != 1 {
+		t.Errorf("task queries after a scan start = %d, want 2", calls)
+	}
+
+	drift := "/api/customers/" + created.ID + "/drift"
+	before := greenbone.inspects.Load()
+	if body := get(drift); !strings.Contains(body, "in-sync") {
+		t.Fatalf("drift = %s", body)
+	}
+	get(drift)
+	if calls := greenbone.inspects.Load() - before; calls != 1 {
+		t.Errorf("inspections after two drift loads = %d, want 1", calls)
+	}
+	// A change of the local state is checked again at once.
+	if err := app.repository.UpsertManagedResource(context.Background(), store.ManagedResource{
+		CustomerID: created.ID, Kind: "task", Class: "PrivateIP", Sequence: 1,
+		GVMID: "gvm-task-1", OwnershipMarker: marker, State: "pending",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if body := get(drift); !strings.Contains(body, "pending") {
+		t.Errorf("drift after a local change = %s", body)
 	}
 }

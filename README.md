@@ -658,6 +658,13 @@ Authenticated JSON endpoints used by the web UI are:
 These endpoints require the browser session; mutating POST requests also require
 the CSRF token. They are not a separately versioned public API.
 
+Every GMP call opens and authenticates a new gvmd connection, so answers are
+reused briefly: the GMP version and operations for 15 seconds, drift for 30
+seconds, and scanners, scan configs, and port lists for one minute. A scan
+start or stop refreshes operations, a local reconciliation change refreshes
+drift, failures are never reused, and **Test Greenbone connection** always
+queries live.
+
 ### Query GMP directly
 
 ```bash

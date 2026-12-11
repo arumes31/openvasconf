@@ -134,6 +134,9 @@ type Server struct {
 	healthRefreshing    bool
 	versionCache        gmpCache[string]
 	optionsCache        gmpCache[gmp.Options]
+	operationsCache     gmpCache[operationsView]
+	driftMu             sync.Mutex
+	driftCache          map[string]driftResult
 	mcpLimiter          *loginLimiter
 }
 
