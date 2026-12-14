@@ -82,6 +82,11 @@ jobs:
           set +e
           "$GO_SECURITY_BIN/govulncheck" -json ./... > govulncheck-weekly.json
           status=$?
+          # -json exits 0 even with findings; the gate replays the report.
+          if [[ $status -eq 0 ]]; then
+            GOVULNCHECK="$GO_SECURITY_BIN/govulncheck" bash scripts/govulncheck-gate.sh govulncheck-weekly.json
+            status=$?
+          fi
           echo "status=$status" >> "$GITHUB_OUTPUT"
           exit 0
       - name: Upload weekly gosec SARIF
