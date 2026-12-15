@@ -26,13 +26,13 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS updater
 
 RUN apk add --no-cache \
-        docker-cli=29.9.3-r1 \
-        docker-cli-compose=5.7.2-r0 \
-        busybox=1.37.0-r32 \
-        busybox-binsh=1.37.0-r32 \
+        docker-cli=29.10.2-r0 \
+        docker-cli-compose=5.8.1-r0 \
+        busybox=1.38.0-r9 \
+        busybox-binsh=1.38.0-r9 \
         libcrypto3=3.5.10-r0 \
         libssl3=3.5.10-r0 \
-        ssl_client=1.37.0-r32 \
+        ssl_client=1.38.0-r9 \
     && addgroup -g 1001 -S openvasconf \
     && adduser -u 1001 -S -D -H -G openvasconf openvasconf \
     && install -d -o openvasconf -g openvasconf -m 0700 /state /backups \
@@ -47,11 +47,11 @@ ENTRYPOINT ["/usr/local/bin/openvasconf-updater"]
 FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS runtime
 
 RUN apk add --no-cache \
-        busybox=1.37.0-r32 \
-        busybox-binsh=1.37.0-r32 \
+        busybox=1.38.0-r9 \
+        busybox-binsh=1.38.0-r9 \
         libcrypto3=3.5.10-r0 \
         libssl3=3.5.10-r0 \
-        ssl_client=1.37.0-r32 \
+        ssl_client=1.38.0-r9 \
     && addgroup -g 1001 -S openvasconf \
     && adduser -u 1001 -S -D -H -G openvasconf openvasconf \
     && install -d -o openvasconf -g openvasconf -m 0700 /data
