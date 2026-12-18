@@ -11,7 +11,7 @@ RUN npm run build:assets
 FROM scratch AS asset-output
 COPY --from=assets /src/dist/app.js /app.js
 
-FROM golang:1.27.5-alpine3.24@sha256:b06f2e2c1335c73a9a528db388690cf5190e2d93d1352bfe962ddd2cfc21b968 AS build
+FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS build
 
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -23,16 +23,16 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/openvasconf ./cmd/openvasconf \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/openvasconf-updater ./cmd/openvasconf-updater
 
-FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS updater
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS updater
 
 RUN apk add --no-cache \
-        docker-cli=29.9.3-r1 \
-        docker-cli-compose=5.7.2-r0 \
-        busybox=1.37.0-r32 \
-        busybox-binsh=1.37.0-r32 \
+        docker-cli=29.10.2-r0 \
+        docker-cli-compose=5.8.1-r0 \
+        busybox=1.38.0-r9 \
+        busybox-binsh=1.38.0-r9 \
         libcrypto3=3.5.10-r0 \
         libssl3=3.5.10-r0 \
-        ssl_client=1.37.0-r32 \
+        ssl_client=1.38.0-r9 \
     && addgroup -g 1001 -S openvasconf \
     && adduser -u 1001 -S -D -H -G openvasconf openvasconf \
     && install -d -o openvasconf -g openvasconf -m 0700 /state /backups \
@@ -44,14 +44,14 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
     CMD ["test", "-S", "/run/openvasconf-updater/updater.sock"]
 ENTRYPOINT ["/usr/local/bin/openvasconf-updater"]
 
-FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS runtime
 
 RUN apk add --no-cache \
-        busybox=1.37.0-r32 \
-        busybox-binsh=1.37.0-r32 \
+        busybox=1.38.0-r9 \
+        busybox-binsh=1.38.0-r9 \
         libcrypto3=3.5.10-r0 \
         libssl3=3.5.10-r0 \
-        ssl_client=1.37.0-r32 \
+        ssl_client=1.38.0-r9 \
     && addgroup -g 1001 -S openvasconf \
     && adduser -u 1001 -S -D -H -G openvasconf openvasconf \
     && install -d -o openvasconf -g openvasconf -m 0700 /data
