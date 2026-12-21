@@ -55,6 +55,10 @@ func TestCustomerActionsLifecycle(t *testing.T) {
 	if clone.Name != value.Name+" copy" || clone.Networks[0].ID == value.Networks[0].ID {
 		t.Errorf("clone = %#v", clone)
 	}
+	response = postForm(t, app, "/customers/"+value.ID+"/clone", nil)
+	if _ = readBody(t, response); response.StatusCode != http.StatusConflict {
+		t.Errorf("second clone status = %d, want 409", response.StatusCode)
+	}
 
 	beforeRevision := clone.DesiredRevision
 	response = postForm(t, app, "/customers/"+clone.ID+"/randomize", nil)

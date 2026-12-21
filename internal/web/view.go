@@ -59,6 +59,7 @@ type pageData struct {
 	FindingPages     int
 	HookwiseStats    store.HookwiseStats
 	ScanAlerts       []store.ScanAlert
+	MCP              *mcpView
 }
 
 type reportFilter struct {
@@ -143,6 +144,7 @@ type operationsView struct {
 	Tasks       []gmp.TaskStatus `json:"tasks"`
 	ActiveTasks []gmp.TaskStatus `json:"active_tasks"`
 	Error       string           `json:"error,omitempty"`
+	CheckedAt   time.Time        `json:"checked_at"`
 }
 
 func (s *Server) render(
@@ -151,6 +153,10 @@ func (s *Server) render(
 	name string,
 	data pageData,
 ) {
+	if capture, ok := request.Context().Value(captureContextKey).(*pageCapture); ok {
+		capture.data = &data
+		return
+	}
 	data.CSRFToken = csrfToken(request)
 	if data.Authenticated && data.Health == nil {
 		strip := s.health(request.Context())

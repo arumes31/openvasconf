@@ -3,6 +3,7 @@ package customer
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -12,6 +13,9 @@ import (
 )
 
 const ExportVersion = 2
+
+// importedID keeps imported identifiers safe to use as a URL path segment.
+var importedID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 type ExportDocument struct {
 	Version        int              `json:"version"`
@@ -77,8 +81,9 @@ func (d ExportDocument) Validate() error {
 	if d.Version != ExportVersion {
 		return fmt.Errorf("customer: unsupported export version %d", d.Version)
 	}
-	if len(d.Customers) > 500 {
-		return errors.New("customer: import contains more than 500 customers")
+	// High enough for a complete export; the 1 MiB upload limit is the real bound.
+	if len(d.Customers) > 5000 {
+		return errors.New("customer: import contains more than 5000 customers")
 	}
 	if _, err := time.LoadLocation(d.Timezone); err != nil {
 		return fmt.Errorf("customer: invalid export timezone %q: %w", d.Timezone, err)
@@ -108,6 +113,9 @@ func (d ExportDocument) Validate() error {
 }
 
 func (c ExportCustomer) Validate() error {
+	if c.ID != "" && !importedID.MatchString(c.ID) {
+		return errors.New("customer id must contain 1 to 64 letters, digits, hyphens, or underscores")
+	}
 	if name := strings.TrimSpace(c.Name); name == "" || len(name) > 100 {
 		return errors.New("customer name must contain 1 to 100 characters")
 	}

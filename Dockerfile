@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
-FROM node:26.13.0-alpine3.24@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS assets
+FROM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392 AS assets
 
 WORKDIR /src
 COPY package.json package-lock.json ./
@@ -11,7 +11,7 @@ RUN npm run build:assets
 FROM scratch AS asset-output
 COPY --from=assets /src/dist/app.js /app.js
 
-FROM golang:1.27.4-alpine3.24@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS build
+FROM golang:1.27.5-alpine3.24@sha256:b06f2e2c1335c73a9a528db388690cf5190e2d93d1352bfe962ddd2cfc21b968 AS build
 
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -28,8 +28,11 @@ FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0
 RUN apk add --no-cache \
         docker-cli=29.9.3-r1 \
         docker-cli-compose=5.7.2-r0 \
-        libcrypto3=3.5.9-r0 \
-        libssl3=3.5.9-r0 \
+        busybox=1.37.0-r32 \
+        busybox-binsh=1.37.0-r32 \
+        libcrypto3=3.5.10-r0 \
+        libssl3=3.5.10-r0 \
+        ssl_client=1.37.0-r32 \
     && addgroup -g 1001 -S openvasconf \
     && adduser -u 1001 -S -D -H -G openvasconf openvasconf \
     && install -d -o openvasconf -g openvasconf -m 0700 /state /backups \
@@ -44,8 +47,11 @@ ENTRYPOINT ["/usr/local/bin/openvasconf-updater"]
 FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
 
 RUN apk add --no-cache \
-        libcrypto3=3.5.9-r0 \
-        libssl3=3.5.9-r0 \
+        busybox=1.37.0-r32 \
+        busybox-binsh=1.37.0-r32 \
+        libcrypto3=3.5.10-r0 \
+        libssl3=3.5.10-r0 \
+        ssl_client=1.37.0-r32 \
     && addgroup -g 1001 -S openvasconf \
     && adduser -u 1001 -S -D -H -G openvasconf openvasconf \
     && install -d -o openvasconf -g openvasconf -m 0700 /data

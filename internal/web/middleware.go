@@ -3,6 +3,8 @@ package web
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
@@ -18,12 +20,15 @@ const (
 	csrfCookieName        = "openvasconf_csrf"
 	contentSecurityPolicy = "default-src 'self'; img-src 'self' data:; " +
 		"style-src 'self'; script-src 'self'; base-uri 'none'; " +
-		"form-action 'self'; frame-ancestors 'none'"
+		"form-action 'self'; frame-ancestors 'none'; object-src 'none'"
 )
 
 type contextKey int
 
-const csrfContextKey contextKey = iota + 1
+const (
+	csrfContextKey contextKey = iota + 1
+	captureContextKey
+)
 
 func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
@@ -56,15 +61,27 @@ func (s *Server) csrf(next http.Handler) http.Handler {
 		}
 		request = request.WithContext(context.WithValue(request.Context(), csrfContextKey, token))
 		if request.Method == http.MethodPost {
-			request.Body = http.MaxBytesReader(response, request.Body, 1<<20)
+			limit := int64(1 << 20)
+			// Only a signed-in operator may send a large body, so the larger
+			// limit cannot be used before authentication.
+			if request.URL.Path == "/import/preview" && s.signedIn(request) {
+				limit = importMaxBytes
+			}
+			request.Body = http.MaxBytesReader(response, request.Body, limit)
 			provided := request.Header.Get("X-CSRF-Token")
 			if provided == "" {
 				var err error
 				if strings.HasPrefix(request.Header.Get("Content-Type"), "multipart/form-data") {
-					// #nosec G120 -- MaxBytesReader caps the complete body at 1 MiB above.
-					err = request.ParseMultipartForm(1 << 20)
+					// #nosec G120 -- MaxBytesReader caps the complete body above.
+					// The whole body stays in memory, so nothing spills to /tmp.
+					err = request.ParseMultipartForm(limit)
 				} else {
 					err = request.ParseForm()
+				}
+				var tooLarge *http.MaxBytesError
+				if errors.As(err, &tooLarge) {
+					http.Error(response, fmt.Sprintf("request too large; the limit is %d MiB", limit>>20), http.StatusRequestEntityTooLarge)
+					return
 				}
 				if err != nil {
 					http.Error(response, "invalid request", http.StatusBadRequest)
@@ -112,6 +129,16 @@ func constantTimeEqual(expected, actual string) bool {
 func csrfToken(request *http.Request) string {
 	token, _ := request.Context().Value(csrfContextKey).(string)
 	return token
+}
+
+// signedIn reports whether the request carries a valid session.
+func (s *Server) signedIn(request *http.Request) bool {
+	cookie, err := request.Cookie(sessionCookieName)
+	if err != nil {
+		return false
+	}
+	valid, err := s.auth.Valid(request.Context(), cookie.Value)
+	return err == nil && valid
 }
 
 func (s *Server) requireAuth(next http.Handler) http.Handler {
@@ -177,7 +204,10 @@ func newLoginLimiter() *loginLimiter {
 	return &loginLimiter{attempts: make(map[string][]time.Time)}
 }
 
-func (l *loginLimiter) allowed(client string, now time.Time) bool {
+// reserve reports whether client may attempt a login and, if so, counts the
+// attempt at once, so concurrent requests cannot all pass the check before the
+// first slow password comparison records a failure.
+func (l *loginLimiter) reserve(client string, now time.Time) bool {
 	cutoff := now.Add(-loginWindow)
 
 	l.mu.Lock()
@@ -190,28 +220,49 @@ func (l *loginLimiter) allowed(client string, now time.Time) bool {
 	}
 	key := l.key(client)
 	recent := recentAttempts(l.attempts[key], cutoff)
-	if len(recent) == 0 {
-		delete(l.attempts, key)
-	} else {
+	if len(recent) >= loginClientFailures {
 		l.attempts[key] = recent
+		return false
 	}
-	return len(recent) < loginClientFailures
-}
-
-func (l *loginLimiter) failure(client string, now time.Time) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	key := l.key(client)
-	l.attempts[key] = append(l.attempts[key], now)
+	l.attempts[key] = append(recent, now)
 	l.global = append(l.global, now)
+	return true
 }
 
-func (l *loginLimiter) success(client string) {
+// success clears the client's attempts after a successful login and returns
+// the attempt reserved at the given time to the global budget.
+func (l *loginLimiter) success(client string, reservedAt time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	delete(l.attempts, l.key(client))
+	l.global = removeAttempt(l.global, reservedAt)
+}
+
+// release returns an attempt reserved at the given time when the login failed
+// for a reason other than the credentials, such as a backend error.
+func (l *loginLimiter) release(client string, reservedAt time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	key := l.key(client)
+	if remaining := removeAttempt(l.attempts[key], reservedAt); len(remaining) == 0 {
+		delete(l.attempts, key)
+	} else {
+		l.attempts[key] = remaining
+	}
+	l.global = removeAttempt(l.global, reservedAt)
+}
+
+// removeAttempt drops one entry equal to reservedAt. Entries already pruned
+// from the window are simply not found.
+func removeAttempt(attempts []time.Time, reservedAt time.Time) []time.Time {
+	for index, attempt := range attempts {
+		if attempt.Equal(reservedAt) {
+			return append(attempts[:index], attempts[index+1:]...)
+		}
+	}
+	return attempts
 }
 
 // key returns the bucket for client, falling back to the shared overflow

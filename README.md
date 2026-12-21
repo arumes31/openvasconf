@@ -69,6 +69,7 @@ weekly schedule in Greenbone, then keeps them in sync. The full rules are in
 - [Configuration reference](#configuration-reference)
 - [Operations](#operations)
 - [Hookwise ticket integration](#hookwise-ticket-integration)
+- [MCP server](#mcp-server)
 - [Security](#security)
 - [Backup, restore, and upgrades](#backup-restore-and-upgrades)
 - [Troubleshooting](#troubleshooting)
@@ -306,7 +307,7 @@ $env:OPENVASCONF_IMAGE = `
   'ghcr.io/arumes31/openvasconf@sha256:REPLACE_WITH_DIGEST'
 ```
 
-The default `edge` tag is intended only for testing. If the package is private,
+The default `latest` tag follows `main` and is intended only for testing. If the package is private,
 authenticate first with `docker login ghcr.io`.
 
 ### 4. Wait for Greenbone feeds
@@ -428,14 +429,17 @@ new Greenbone objects are created under the clone's own ownership markers.
 and all active customers. Import is validate-and-preview-before-apply with these
 limits:
 
-- 1 MiB upload;
-- 500 customers per document;
+- 16 MiB upload (an export takes about 700 bytes per customer);
+- 5,000 customers per document;
 - 2,000 network definitions per customer;
 - JSON version `1` only;
 - unknown JSON fields are rejected.
 
 Existing customers match by ID, or by case-insensitive name when the imported ID
-is empty. Omitted customers are never deleted. Import is not a restore of deleted
+is empty. Omitted customers are never deleted. The preview rejects a customer
+whose ID or name belongs to a deleted customer, and a confirmed preview can be
+applied only once. The validated document is held in memory until it is
+applied, for at most 15 minutes, and is lost on restart. Import is not a restore of deleted
 local rows and does not include credentials, sessions, history, ownership
 mappings, or Greenbone reports.
 
@@ -653,6 +657,13 @@ Authenticated JSON endpoints used by the web UI are:
 
 These endpoints require the browser session; mutating POST requests also require
 the CSRF token. They are not a separately versioned public API.
+
+Every GMP call opens and authenticates a new gvmd connection, so answers are
+reused briefly: the GMP version and operations for 15 seconds, drift for 30
+seconds, and scanners, scan configs, and port lists for one minute. A scan
+start or stop refreshes operations, a local reconciliation change refreshes
+drift, failures are never reused, and **Test Greenbone connection** always
+queries live.
 
 ### Query GMP directly
 
@@ -975,6 +986,79 @@ processing failures.
 | Duplicate tickets appear | Keep the JSON summary mapping and Hookwise prefix stable; verify Hookwise can still query the original open ticket. |
 | Stored token becomes undecryptable after restart | Restore the matching encryption key or enter the Hookwise token again under the new key and save. |
 
+## MCP server
+
+`openvasconf` can expose its functions to AI agents through the
+[Model Context Protocol](https://modelcontextprotocol.io). The endpoint is
+`POST /mcp` on the normal listen address (Streamable HTTP, stateless, tools
+only) and speaks protocol revisions `2026-07-28`, `2025-11-25`, and
+`2025-06-18`. It is disabled until a token is generated.
+
+Open the **MCP** page in the web UI and select **Generate token**. The token is
+shown once; only its SHA-256 hash is stored. **Replace token** issues a new one
+and invalidates the old one at once, and **Revoke token** disables the endpoint.
+Both actions are recorded in the audit trail.
+
+The endpoint starts read-only. **Allow read and write** on the same page also
+offers the tools that change state, so an agent can do everything the console
+does; **Make read only** withdraws them. The switch applies to the next request
+of every client without a new token and is recorded in the audit trail.
+
+> [!NOTE]
+> **Upgrading from a version that read the token from the environment:**
+> `OPENVASCONF_MCP_TOKEN` and `OPENVASCONF_MCP_TOKEN_FILE` are ignored, and the
+> endpoint answers 404 until a token is generated here. Generate one after the
+> upgrade and update every MCP client; restarting with the old variables does
+> not restore access.
+>
+> `OPENVASCONF_MCP_ALLOW_WRITE` is ignored as well and logs a warning at
+> startup; choose read and write access on the **MCP** page instead.
+
+Register it in an MCP client as an HTTP server with a bearer header, for
+example:
+
+```bash
+claude mcp add --transport http openvasconf http://127.0.0.1:8080/mcp \
+  --header "Authorization: Bearer <token from the MCP page>"
+```
+
+| Group | Tools |
+|---|---|
+| Read-only (always offered) | `get_status`, `list_customers`, `get_customer`, `get_customer_history`, `get_customer_drift`, `preview_network_plan`, `list_options`, `list_operations`, `list_reports`, `get_report`, `compare_reports`, `list_findings`, `list_scan_alerts`, `list_audit_events`, `get_settings`, `get_updates_status`, `export_configuration`, `test_greenbone_connection`, `preview_customer`, `preview_import` |
+| Changes (read and write access) | `sync_customers`, `refresh_reports`, `apply_customer`, `clone_customer`, `delete_customer`, `randomize_schedule`, `start_scan`, `stop_scan`, `annotate_finding`, `set_finding_state`, `acknowledge_scan_alert`, `retry_ticket`, `retry_failed_tickets`, `force_recreate_ticket`, `test_hookwise_connection`, `update_ticket_settings`, `update_settings`, `apply_import`, `check_updates`, `refresh_feed`, `upgrade_stack`, `acknowledge_update`, `set_update_policy` |
+
+The **MCP** page also shows whether the endpoint is enabled, its URL, and which
+tools are currently offered.
+
+The tools call the same handlers as the web UI, so validation, ownership checks,
+and the reviewed two-step flow are identical: `preview_customer` returns a
+signed token that `apply_customer` must present within 15 minutes, and
+`preview_import`/`apply_import` work the same way; through MCP the document is
+limited by the 1 MiB request size (about 1,400 customers), so import larger
+exports in the web UI. `delete_customer` requires
+the customer's exact name as confirmation. Every call of a changing tool is
+written to the audit log with action `mcp_call`.
+
+`update_ticket_settings` accepts a new Hookwise endpoint and bearer token but never
+returns them; `get_settings` leaves both out.
+
+Not available through MCP: the MCP token and access switch, reading the Hookwise
+endpoint and token, the encryption key, the admin password and sessions, raw GMP commands, and anything on the updater
+beyond its fixed operations.
+
+> [!WARNING]
+> Read tools send customer scope and findings to whichever model the MCP client
+> uses. Finding and report text comes from scanned hosts and can contain text
+> written to steer an agent (prompt injection); with write tools enabled, such
+> text could cause real changes. Keep the endpoint read-only
+> unless an operator reviews each tool call, and keep the endpoint on loopback
+> or behind an authenticated HTTPS proxy.
+
+The token must contain at least 32 characters. Requests carrying an `Origin`
+header from another host are refused, wrong tokens are rate limited per client
+like logins, and request bodies are limited to 1 MiB. Tool results larger than
+512 KiB are refused; narrow the filters or page instead.
+
 ## Security
 
 - The application has one fixed username, `admin`; it has no RBAC or customer
@@ -989,7 +1073,7 @@ processing failures.
   limited separately instead of sharing the proxy address.
 - Cookies are `HttpOnly` and `SameSite=Strict`; POST forms use a double-submit
   CSRF token, which is replaced at login and logout, and request bodies are
-  limited to 1 MiB.
+  limited to 1 MiB, except an import upload by a signed-in operator (16 MiB).
 - Responses set a restrictive Content Security Policy, deny framing, disable
   MIME sniffing, and use `Cache-Control: no-store`.
 - The default Compose port is host-loopback only. For remote access, place the
@@ -1001,6 +1085,10 @@ processing failures.
   `OPENVASCONF_SECURE_COOKIES=true` to force `Secure` cookies regardless, and
   consider enabling HSTS (with your own `includeSubDomains`/preload policy) on
   the proxy as well.
+- The MCP bearer token is as powerful as the admin password. Reach `/mcp` only
+  over loopback or through the HTTPS proxy, never over plain HTTP on a network.
+- The database file is set to mode `0600` at startup; it is not encrypted, so
+  keep the data volume and backups on encrypted storage.
 - Set `OPENVASCONF_TRUST_PROXY_TLS` and `OPENVASCONF_TRUST_PROXY_CLIENT_IP` to
   `false` if the port is ever published beyond host loopback without a proxy
   that overwrites these headers; never trust a client-supplied header directly.
@@ -1070,6 +1158,10 @@ and is also required when the upstream Compose topology itself changes.
 4. Run `docker compose -f deploy/greenbone-compose.yaml pull`.
 5. Run `docker compose -f deploy/greenbone-compose.yaml up -d`.
 6. Check `/health/ready`, logs, settings, and customer drift.
+7. If MCP was enabled through the environment before, generate a token on the
+   **MCP** page and update the clients, and select **Allow read and write**
+   there if `OPENVASCONF_MCP_ALLOW_WRITE=true` was set (see
+   [MCP server](#mcp-server)).
 
 SQLite migrations run automatically on startup. Do not downgrade against a
 database that has already received newer migrations unless that downgrade is
@@ -1093,9 +1185,21 @@ explicitly documented and tested.
 
 ## Development
 
+### Technology stack
+
+| Layer | Technology |
+|---|---|
+| Language | Go 1.27.5, standard library HTTP server and `html/template` |
+| Storage | Embedded SQLite through `modernc.org/sqlite` (pure Go, no cgo), versioned SQL migrations |
+| Scanner API | Greenbone Management Protocol (GMP) over the `gvmd` Unix socket |
+| Frontend | Server-rendered HTML, one local stylesheet and one script minified with esbuild; no CDN and no framework |
+| Agent API | Model Context Protocol over Streamable HTTP, implemented without an SDK |
+| Packaging | Non-root Alpine images, Docker Compose deployment, isolated updater helper |
+| Dependencies | `golang.org/x/crypto` (bcrypt) and `modernc.org/sqlite` are the only direct Go modules |
+
 ### Toolchain
 
-- Go version from [`go.mod`](go.mod) (currently Go 1.26)
+- Go version from [`go.mod`](go.mod) (currently Go 1.27.5)
 - Docker with BuildKit/Buildx
 - Node.js 24 and npm only when reproducing the minified browser asset locally
 
@@ -1141,6 +1245,21 @@ execution. The repository test suite is maintained at the recommended 70%
 statement-coverage level; use the coverage commands above to verify the exact
 value for the checked-out revision.
 
+### Coding standards
+
+- Format with `gofmt`; `go vet` and `golangci-lint` must report nothing.
+- Wrap errors with context (`fmt.Errorf("doing x: %w", err)`) and return them;
+  log once, at the HTTP or background-loop boundary.
+- SQL is always parameterized. Dynamic parts come from fixed allowlists.
+- Every state-changing browser route is a `POST` behind the session and CSRF
+  middleware; templates rely on `html/template` escaping only.
+- Behavior changes come with a test in the same package. Tests use a real
+  SQLite file in a temporary directory and fakes for Greenbone.
+- Use synthetic customer names and addresses in code, tests, and commits (see
+  [`AGENTS.md`](AGENTS.md)).
+- Work on a branch and open a pull request; `main` only moves through reviewed,
+  green pull requests.
+
 ### Frontend asset
 
 The readable source is `internal/web/static/app.js`. The container uses the
@@ -1172,13 +1291,13 @@ node scripts/check-npm-licenses.mjs
 | `internal/report` | Scan report synchronization, normalization, fingerprinting, and PDF export |
 | `internal/store` | SQLite migrations, persistence, history, and ownership mappings |
 | `internal/updater` | Update protocol, scheduler, state machine, Compose allowlist, backup, and rollback |
-| `internal/web` | HTTP routes, security middleware, templates, and static assets |
+| `internal/web` | HTTP routes, security middleware, templates, static assets, and the MCP endpoint |
 | `deploy` | Single-file Greenbone and `openvasconf` test deployment |
 | `.github/workflows` | CI, security, supply-chain, publication, and scheduled checks |
 
 ## GitHub automation and releases
 
-The repository includes seven fail-closed workflows:
+The repository includes these workflows:
 
 - **CI** checks formatting, vet, golangci-lint, shuffled/repeated/race tests,
   coverage, deterministic minification, and the final runtime image.
@@ -1195,6 +1314,11 @@ The repository includes seven fail-closed workflows:
   no-cache image scan at 03:17 UTC each Monday or by manual dispatch.
 
 - **Secret scanning** checks repository history with a pinned Gitleaks version.
+- **Pull request title** requires a Conventional Commits title, because squash
+  merges use it as the commit subject.
+- **Stale issues and pull requests** labels items without activity for 60 days
+  and closes them 14 days later; `pinned`, `security`, Dependabot, and draft
+  items are exempt.
 - **GHCR cleanup** is manual, defaults to dry-run, and targets only old untagged
   application/updater manifests while preserving children of retained image indexes.
 
@@ -1204,9 +1328,9 @@ and groups related updates.
 
 ### Publication rules
 
-- The default branch publishes `edge` and `sha-<full-commit>`.
-- A stable `v1.2.3` tag publishes `1.2.3`, `1.2`, `1`, `latest`, and the SHA tag.
-- Prereleases do not move `latest`.
+- The default branch publishes `latest`, `edge`, and `sha-<full-commit>`.
+- A `v1.2.3` tag publishes `1.2.3`, `1.2`, `1`, and the SHA tag; pin a version
+  tag or digest for a fixed release.
 - Pull requests validate only; they never log in, publish, sign, or attest.
 
 Publication calls the required CI, Security, and Supply chain workflows. It
@@ -1274,6 +1398,8 @@ The workflows never use Greenbone credentials or contact a live GMP socket.
 - Import/export carries desired configuration, not secrets, ownership history,
   scan reports, or complete disaster-recovery state.
 - The JSON routes support the web interface and are not a stable public API.
+- The MCP endpoint has one shared token with no per-tool scopes, and offers
+  tools only (no resources, prompts, or server-initiated messages).
 - Greenbone remains the scanner and the authoritative raw-report source;
   `openvasconf` stores normalized report snapshots only, not raw report XML.
 - Greenbone's Community Container deployment is a test environment, not a

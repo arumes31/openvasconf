@@ -8,6 +8,40 @@ import (
 	"openvasconf/internal/customer"
 )
 
+// MCPTokenHash returns the hex SHA-256 of the MCP bearer token; empty means disabled.
+func (s *Store) MCPTokenHash(ctx context.Context) (string, error) {
+	var hash string
+	if err := s.db.QueryRowContext(ctx, "SELECT mcp_token_hash FROM settings WHERE singleton = 1").Scan(&hash); err != nil {
+		return "", fmt.Errorf("loading mcp token hash: %w", err)
+	}
+	return hash, nil
+}
+
+// SetMCPTokenHash replaces the MCP token hash; empty disables the endpoint.
+func (s *Store) SetMCPTokenHash(ctx context.Context, hash string) error {
+	if _, err := s.db.ExecContext(ctx, "UPDATE settings SET mcp_token_hash = ? WHERE singleton = 1", hash); err != nil {
+		return fmt.Errorf("storing mcp token hash: %w", err)
+	}
+	return nil
+}
+
+// MCPAllowWrite reports whether the MCP endpoint offers the tools that change state.
+func (s *Store) MCPAllowWrite(ctx context.Context) (bool, error) {
+	var allow bool
+	if err := s.db.QueryRowContext(ctx, "SELECT mcp_allow_write FROM settings WHERE singleton = 1").Scan(&allow); err != nil {
+		return false, fmt.Errorf("loading mcp access: %w", err)
+	}
+	return allow, nil
+}
+
+// SetMCPAllowWrite switches the MCP endpoint between read-only and read-write.
+func (s *Store) SetMCPAllowWrite(ctx context.Context, allow bool) error {
+	if _, err := s.db.ExecContext(ctx, "UPDATE settings SET mcp_allow_write = ? WHERE singleton = 1", allow); err != nil {
+		return fmt.Errorf("storing mcp access: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) Settings(ctx context.Context) (customer.Settings, error) {
 	var settings customer.Settings
 	var weekdaysText string

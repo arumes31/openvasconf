@@ -27,6 +27,18 @@ const fixedTimeLayout = "2006-01-02T15:04:05.000000000Z"
 
 var ErrNotFound = errors.New("store: not found")
 
+// ErrNameConflict reports a customer name or Greenbone-safe name that another
+// customer row still holds. Deleted customers keep their row, so they count.
+var ErrNameConflict = errors.New("a customer with this name, or one that maps to the same Greenbone-safe name, already exists; a deleted customer keeps both")
+
+// nameConflict maps a unique-constraint failure on customers to ErrNameConflict.
+func nameConflict(err error) error {
+	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: customers.") {
+		return ErrNameConflict
+	}
+	return err
+}
+
 type Store struct {
 	db *sql.DB
 }
@@ -127,6 +139,11 @@ func Open(ctx context.Context, path, timezone string) (*Store, error) {
 	if err := store.migrate(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
+	}
+	// Best effort: keep the database private even in a shared directory. The
+	// WAL files may not exist yet and some volumes do not support modes.
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		_ = os.Chmod(path+suffix, 0o600)
 	}
 	if err := store.bootstrapSettings(ctx, timezone); err != nil {
 		_ = db.Close()

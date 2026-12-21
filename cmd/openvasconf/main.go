@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -143,6 +144,14 @@ func run(logger *slog.Logger) error {
 	go reportSyncer.Run(ctx)
 	go ticketManager.Run(ctx)
 	serveErrors := make(chan error, 1)
+	if host, _, err := net.SplitHostPort(cfg.ListenAddress); (cfg.TrustProxyTLSHeader || cfg.TrustProxyClientIP) &&
+		(err != nil || (host != "localhost" && !net.ParseIP(host).IsLoopback())) {
+		logger.Warn("proxy headers are trusted on a non-loopback listener; make sure only the reverse proxy can reach it",
+			"address", cfg.ListenAddress)
+	}
+	if os.Getenv("OPENVASCONF_MCP_ALLOW_WRITE") != "" {
+		logger.Warn("OPENVASCONF_MCP_ALLOW_WRITE is ignored; choose MCP access on the MCP server page")
+	}
 	go func() {
 		logger.Info("web server listening", "address", cfg.ListenAddress)
 		serveErrors <- server.ListenAndServe()

@@ -33,7 +33,10 @@ func (s *Server) loginPage(response http.ResponseWriter, request *http.Request) 
 
 func (s *Server) login(response http.ResponseWriter, request *http.Request) {
 	client := s.loginClient(request)
-	if !s.loginLimiter.allowed(client, time.Now()) {
+	reservedAt := time.Now()
+	if !s.loginLimiter.reserve(client, reservedAt) {
+		s.logger.Warn("login rate limited")
+		response.WriteHeader(http.StatusTooManyRequests)
 		s.render(response, request, "login.html", pageData{
 			Title: "Operator login",
 			Error: "Too many login attempts. Wait before trying again.",
@@ -46,7 +49,8 @@ func (s *Server) login(response http.ResponseWriter, request *http.Request) {
 		request.PostForm.Get("password"),
 	)
 	if errors.Is(err, auth.ErrInvalidCredentials) {
-		s.loginLimiter.failure(client, time.Now())
+		s.logger.Warn("login failed")
+		response.WriteHeader(http.StatusUnauthorized)
 		s.render(response, request, "login.html", pageData{
 			Title: "Operator login",
 			Error: "Invalid username or password.",
@@ -54,11 +58,12 @@ func (s *Server) login(response http.ResponseWriter, request *http.Request) {
 		return
 	}
 	if err != nil {
+		s.loginLimiter.release(client, reservedAt)
 		s.logger.Error("login failed", "error", err)
 		http.Error(response, "service temporarily unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	s.loginLimiter.success(client)
+	s.loginLimiter.success(client, reservedAt)
 	if _, err := s.issueCSRFToken(response, request); err != nil {
 		s.logger.Error("rotating request token failed", "error", err)
 		http.Error(response, "unable to initialize request security", http.StatusInternalServerError)
@@ -224,9 +229,11 @@ func (s *Server) status(ctx context.Context) statusResponse {
 }
 
 func (s *Server) greenboneStatus(ctx context.Context) (string, error) {
-	bounded, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	return s.greenbone.Ping(bounded)
+	return s.versionCache.get(ctx, gmpVersionTTL, func(ctx context.Context) (string, error) {
+		bounded, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		return s.greenbone.Ping(bounded)
+	})
 }
 
 func (s *Server) apiStatus(response http.ResponseWriter, request *http.Request) {
@@ -234,7 +241,7 @@ func (s *Server) apiStatus(response http.ResponseWriter, request *http.Request) 
 }
 
 func (s *Server) apiOptions(response http.ResponseWriter, request *http.Request) {
-	options, err := s.greenbone.Options(request.Context())
+	options, err := s.options(request.Context())
 	if err != nil {
 		writeJSON(response, http.StatusServiceUnavailable, map[string]string{
 			"error": "greenbone options unavailable",

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 const (
@@ -70,24 +71,29 @@ func (c *Client) Ping(ctx context.Context) (string, error) {
 	return response.Version, nil
 }
 
+// Options queries the three lists in parallel: each call authenticates its own
+// connection, which is the slow part.
 func (c *Client) Options(ctx context.Context) (Options, error) {
-	scanners, err := c.scanners(ctx)
-	if err != nil {
-		return Options{}, err
+	var result Options
+	errs := make([]error, 3)
+	var wait sync.WaitGroup
+	for index, load := range []struct {
+		target *[]Option
+		query  func(context.Context) ([]Option, error)
+	}{
+		{&result.Scanners, c.scanners},
+		{&result.ScanConfigs, c.scanConfigs},
+		{&result.PortLists, c.portLists},
+	} {
+		wait.Go(func() { *load.target, errs[index] = load.query(ctx) })
 	}
-	configs, err := c.scanConfigs(ctx)
-	if err != nil {
-		return Options{}, err
+	wait.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return Options{}, err
+		}
 	}
-	portLists, err := c.portLists(ctx)
-	if err != nil {
-		return Options{}, err
-	}
-	return Options{
-		Scanners:    scanners,
-		ScanConfigs: configs,
-		PortLists:   portLists,
-	}, nil
+	return result, nil
 }
 
 func (c *Client) scanners(ctx context.Context) ([]Option, error) {

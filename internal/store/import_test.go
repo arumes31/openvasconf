@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"testing"
 
 	"openvasconf/internal/customer"
@@ -17,6 +18,7 @@ func TestStoreApplyImportCreatesAndUpdatesCustomers(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings.Timezone = "UTC"
+	settings.Scanner.ID = "scanner-imported"
 	settings.SchedulePolicy = customer.SchedulePolicy{Weekdays: []int{1, 3, 5}, StartMinute: 60, EndMinute: 120}
 	value := testCustomer(t, "imported", []string{"10.40.0.0/24"})
 	value.ConnectWiseCustomerName = "Acme Europe GmbH"
@@ -47,7 +49,8 @@ func TestStoreApplyImportCreatesAndUpdatesCustomers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotSettings.Timezone != "UTC" || len(gotSettings.SchedulePolicy.Weekdays) != 3 {
+	if gotSettings.Timezone != "UTC" || len(gotSettings.SchedulePolicy.Weekdays) != 3 ||
+		gotSettings.Scanner.ID != "scanner-imported" {
 		t.Errorf("settings after import = %#v", gotSettings)
 	}
 
@@ -112,5 +115,22 @@ func TestStoreApplyImportRollsBackInvalidInput(t *testing.T) {
 	}
 	if gotSettings.Timezone == "UTC" {
 		t.Error("settings update was not rolled back")
+	}
+}
+
+func TestCustomersReturnsEveryRow(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	database := openTestStore(t)
+	for index := range 205 {
+		value := testCustomer(t, fmt.Sprintf("bulk-%03d", index), []string{"10.60.0.1"})
+		if err := database.CreateCustomer(ctx, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	values, err := database.Customers(ctx, false)
+	if err != nil || len(values) != 205 {
+		t.Fatalf("Customers() = %d rows, error %v; want 205", len(values), err)
 	}
 }

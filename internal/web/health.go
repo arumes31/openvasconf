@@ -40,8 +40,22 @@ func statusErrorQuery() store.CustomerQuery {
 func (s *Server) health(ctx context.Context) healthStrip {
 	s.healthMu.Lock()
 	cached := s.healthCache
+	refresh := cached != nil && time.Since(cached.CheckedAt) >= healthCacheTTL && !s.healthRefreshing
+	if refresh {
+		s.healthRefreshing = true
+	}
 	s.healthMu.Unlock()
-	if cached != nil && time.Since(cached.CheckedAt) < healthCacheTTL {
+	if cached != nil {
+		// An expired strip is still shown while a background probe replaces it,
+		// so a slow Greenbone never holds up a page after the first one.
+		if refresh {
+			go func() {
+				strip := s.probeHealth(context.WithoutCancel(ctx))
+				s.healthMu.Lock()
+				s.healthCache, s.healthRefreshing = &strip, false
+				s.healthMu.Unlock()
+			}()
+		}
 		return *cached
 	}
 

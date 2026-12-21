@@ -54,6 +54,18 @@ func TestCurrentFindingsAreTaskScopedAndSuppressible(t *testing.T) {
 	if err != nil || suppressedTotal != 1 || len(suppressed) != 1 || suppressed[0].TaskID != "task-a" {
 		t.Fatalf("suppressed findings = %#v total=%d error=%v", suppressed, suppressedTotal, err)
 	}
+
+	metrics, err := repository.CurrentFindingMetrics(ctx)
+	if err != nil || metrics.ActiveHighCritical != 1 || metrics.Suppressed != 1 {
+		t.Fatalf("metrics = %#v error=%v, want one active and one suppressed", metrics, err)
+	}
+	if err := repository.SoftDeleteCustomer(ctx, value.ID); err != nil {
+		t.Fatalf("SoftDeleteCustomer() error = %v", err)
+	}
+	metrics, err = repository.CurrentFindingMetrics(ctx)
+	if err != nil || metrics.ActiveHighCritical != 0 || metrics.Suppressed != 0 {
+		t.Errorf("metrics after delete = %#v error=%v, want zero", metrics, err)
+	}
 }
 
 func TestSuccessfulNextSnapshotRemovesCurrentFinding(t *testing.T) {

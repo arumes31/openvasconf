@@ -49,7 +49,7 @@ func (s *Store) CreateCustomer(ctx context.Context, value customer.Customer) err
 		now,
 	)
 	if err != nil {
-		return fmt.Errorf("inserting customer: %w", err)
+		return fmt.Errorf("inserting customer: %w", nameConflict(err))
 	}
 	if err := insertNetworks(ctx, tx, value.Networks, now); err != nil {
 		return err
@@ -98,7 +98,7 @@ func (s *Store) UpdateCustomer(ctx context.Context, value customer.Customer) err
 		value.ID,
 	)
 	if err != nil {
-		return fmt.Errorf("updating customer: %w", err)
+		return fmt.Errorf("updating customer: %w", nameConflict(err))
 	}
 	rows, err := result.RowsAffected()
 	if err != nil {
@@ -159,7 +159,35 @@ func (s *Store) Customer(ctx context.Context, customerID string) (customer.Custo
 }
 
 func (s *Store) Customers(ctx context.Context, includeDeleted bool) ([]customer.Customer, error) {
-	return s.ListCustomers(ctx, CustomerQuery{IncludeDeleted: includeDeleted})
+	// Reconciliation and export must see every customer, so no paging limit.
+	return s.ListCustomers(ctx, CustomerQuery{IncludeDeleted: includeDeleted, Limit: -1})
+}
+
+// CustomerKey identifies one customer row, deleted or not.
+type CustomerKey struct {
+	ID, Name string
+	Deleted  bool
+}
+
+// CustomerKeys lists every customer row without the paging limit of ListCustomers.
+func (s *Store) CustomerKeys(ctx context.Context) ([]CustomerKey, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id, name, deleted_at IS NOT NULL FROM customers")
+	if err != nil {
+		return nil, fmt.Errorf("querying customer keys: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var keys []CustomerKey
+	for rows.Next() {
+		var key CustomerKey
+		if err := rows.Scan(&key.ID, &key.Name, &key.Deleted); err != nil {
+			return nil, fmt.Errorf("scanning customer key: %w", err)
+		}
+		keys = append(keys, key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading customer keys: %w", err)
+	}
+	return keys, nil
 }
 
 func (s *Store) ListCustomers(
@@ -201,7 +229,8 @@ func (s *Store) ListCustomers(
 	}
 	query += ", name COLLATE NOCASE"
 	limit := filter.Limit
-	if limit <= 0 || limit > 500 {
+	// A negative limit means no limit, which is also how SQLite reads LIMIT -1.
+	if limit == 0 || limit > 500 {
 		limit = 200
 	}
 	query += " LIMIT ?"

@@ -30,6 +30,11 @@ type Repository interface {
 	AddAuditEvent(ctx context.Context, event store.AuditEvent) error
 	Customer(ctx context.Context, customerID string) (customer.Customer, error)
 	Customers(ctx context.Context, includeDeleted bool) ([]customer.Customer, error)
+	CustomerKeys(ctx context.Context) ([]store.CustomerKey, error)
+	MCPTokenHash(ctx context.Context) (string, error)
+	SetMCPTokenHash(ctx context.Context, hash string) error
+	MCPAllowWrite(ctx context.Context) (bool, error)
+	SetMCPAllowWrite(ctx context.Context, allow bool) error
 	ListCustomers(ctx context.Context, query store.CustomerQuery) ([]customer.Customer, error)
 	CreateCustomer(ctx context.Context, value customer.Customer) error
 	UpdateCustomer(ctx context.Context, value customer.Customer) error
@@ -122,8 +127,17 @@ type Server struct {
 	exportMaxBytes      int64
 	loginLimiter        *loginLimiter
 	previewKey          [32]byte
+	importMu            sync.Mutex
+	pendingImports      map[string]pendingImport
 	healthMu            sync.Mutex
 	healthCache         *healthStrip
+	healthRefreshing    bool
+	versionCache        gmpCache[string]
+	optionsCache        gmpCache[gmp.Options]
+	operationsCache     gmpCache[operationsView]
+	driftMu             sync.Mutex
+	driftCache          map[string]driftResult
+	mcpLimiter          *loginLimiter
 }
 
 func New(options Options) (*Server, error) {
@@ -229,6 +243,7 @@ func New(options Options) (*Server, error) {
 		exportMaxBytes:      exportMaxBytes,
 		loginLimiter:        newLoginLimiter(),
 		previewKey:          previewKey,
+		mcpLimiter:          newLoginLimiter(),
 	}, nil
 }
 
@@ -264,6 +279,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /updates/feed", s.requireAuth(http.HandlerFunc(s.updatesFeed)))
 	mux.Handle("POST /updates/stack", s.requireAuth(http.HandlerFunc(s.updatesStack)))
 	mux.Handle("POST /updates/acknowledge", s.requireAuth(http.HandlerFunc(s.updatesAcknowledge)))
+	mux.Handle("GET /mcp-server", s.requireAuth(http.HandlerFunc(s.mcpPage)))
+	mux.Handle("POST /mcp-server/token", s.requireAuth(http.HandlerFunc(s.mcpTokenGenerate)))
+	mux.Handle("POST /mcp-server/token/revoke", s.requireAuth(http.HandlerFunc(s.mcpTokenRevoke)))
+	mux.Handle("POST /mcp-server/access", s.requireAuth(http.HandlerFunc(s.mcpAccessUpdate)))
 	mux.Handle("POST /sync", s.requireAuth(http.HandlerFunc(s.synchronize)))
 	mux.Handle("POST /sync-selected", s.requireAuth(http.HandlerFunc(s.synchronizeSelected)))
 	mux.Handle("GET /export", s.requireAuth(http.HandlerFunc(s.exportConfiguration)))
@@ -295,5 +314,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /settings/hookwise/test", s.requireAuth(http.HandlerFunc(s.hookwiseSettingsTest)))
 	mux.Handle("POST /settings/hookwise/retry", s.requireAuth(http.HandlerFunc(s.hookwiseRetry)))
 
-	return s.securityHeaders(s.csrf(mux))
+	// MCP clients authenticate with a bearer token, not the browser session, so
+	// the endpoint sits outside the CSRF and session middleware.
+	root := http.NewServeMux()
+	root.Handle("/", s.csrf(mux))
+	root.HandleFunc("/mcp", s.mcp)
+	return s.securityHeaders(root)
 }

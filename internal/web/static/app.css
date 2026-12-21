@@ -109,7 +109,7 @@ button, a, input, textarea, select, summary { -webkit-tap-highlight-color: trans
 }
 .primary-nav {
   display: flex;
-  justify-content: center;
+  justify-content: safe center;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -130,11 +130,13 @@ button, a, input, textarea, select, summary { -webkit-tap-highlight-color: trans
   text-decoration: none;
   text-transform: uppercase;
 }
+/* Tighter than .text-button so all eight links fit beside the health strip. */
+.primary-nav a { padding-right: 9px; padding-left: 9px; }
 .primary-nav a::after {
   position: absolute;
-  right: 14px;
+  right: 10px;
   bottom: -1px;
-  left: 14px;
+  left: 10px;
   height: 2px;
   background: var(--signal);
   content: "";

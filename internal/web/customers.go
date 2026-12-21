@@ -20,7 +20,7 @@ import (
 )
 
 func (s *Server) customerNew(response http.ResponseWriter, request *http.Request) {
-	options, optionsError := s.greenbone.Options(request.Context())
+	options, optionsError := s.options(request.Context())
 	settings, settingsError := s.repository.Settings(request.Context())
 	form := customerForm{}
 	if settingsError == nil {
@@ -54,7 +54,7 @@ func (s *Server) customerEdit(response http.ResponseWriter, request *http.Reques
 		s.internalError(response, err)
 		return
 	}
-	options, optionsError := s.greenbone.Options(request.Context())
+	options, optionsError := s.options(request.Context())
 	settings, settingsError := s.repository.Settings(request.Context())
 	analysis, analysisError := networkplan.Analyze(networkplan.Input{CustomerName: value.Name, Networks: networkInputsForWeb(value.Networks)})
 	resources, resourcesError := s.repository.ManagedResources(request.Context(), value.ID)
@@ -113,7 +113,7 @@ func (s *Server) customerPreview(
 	existing *customer.Customer,
 ) {
 	value, plan, form, err := s.customerFromForm(request, existing)
-	options, optionsError := s.greenbone.Options(request.Context())
+	options, optionsError := s.options(request.Context())
 	data := pageData{
 		Title:         "Customer preview",
 		Authenticated: true,
@@ -257,7 +257,7 @@ func (s *Server) renderCustomerError(
 	form customerForm,
 	formError error,
 ) {
-	options, optionsError := s.greenbone.Options(request.Context())
+	options, optionsError := s.options(request.Context())
 	data := pageData{
 		Title:         "Customer",
 		Authenticated: true,
@@ -365,7 +365,7 @@ func (s *Server) customerFromForm(
 	form.Weekday, form.Time = value.ScheduleWeekday, value.ScheduleTime()
 	form.Schedule = formFromCustomer(value).Schedule
 
-	options, err := s.greenbone.Options(request.Context())
+	options, err := s.options(request.Context())
 	hasOverride := form.ScannerID != "" || form.ScanConfigID != "" || form.PortListID != ""
 	if err != nil && hasOverride {
 		return customer.Customer{}, networkplan.Plan{}, form, errors.New(
