@@ -91,7 +91,7 @@ jobs:
           exit 0
       - name: Upload weekly gosec SARIF
         if: ${{ always() && hashFiles('gosec-weekly.sarif') != '' }}
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: gosec-weekly.sarif
           category: gosec-weekly
@@ -141,7 +141,7 @@ jobs:
           exit-code: '1'
       - name: Upload weekly SARIF
         if: ${{ always() && hashFiles('trivy-weekly.sarif') != '' }}
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: trivy-weekly.sarif
           category: trivy-weekly-container
