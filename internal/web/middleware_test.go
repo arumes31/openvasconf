@@ -172,7 +172,7 @@ func TestHealthReadyDoesNotDiscloseComponents(t *testing.T) {
 }
 
 func TestLoginAndLogoutRotateCSRFToken(t *testing.T) {
-	app := newTestWebApp(t)
+	app := newTestWebAppWithRealBootstrap(t)
 
 	response, err := app.client.Get(app.server.URL + "/login")
 	if err != nil {
@@ -193,7 +193,7 @@ func TestLoginAndLogoutRotateCSRFToken(t *testing.T) {
 }
 
 func TestLogoutAllRevokesOtherSessions(t *testing.T) {
-	app := newTestWebApp(t)
+	app := newTestWebAppWithRealBootstrap(t)
 	login(t, app)
 
 	otherJar, err := cookiejar.New(nil)

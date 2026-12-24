@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"openvasconf/internal/auth"
 	"openvasconf/internal/gmp"
 	"openvasconf/internal/store"
@@ -25,6 +27,21 @@ import (
 )
 
 const testAdminPassword = "correct horse battery staple"
+
+// seedTestAdmin keeps the real bcrypt login and session flow in web tests,
+// without repeating production-cost password setup for every fresh fixture.
+// Authentication-specific web tests below still use the real Bootstrap path;
+// the auth package tests also cover password rotation at production cost.
+func seedTestAdmin(t *testing.T, repository *store.Store) {
+	t.Helper()
+	hash, err := bcrypt.GenerateFromPassword([]byte(testAdminPassword), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.CreateAdmin(t.Context(), hash); err != nil {
+		t.Fatal(err)
+	}
+}
 
 type fakeGreenbone struct {
 	options gmp.Options
@@ -59,6 +76,16 @@ func newTestWebApp(t *testing.T) testWebApp {
 
 func newTestWebAppWithUpdater(t *testing.T, updateManager updater.Manager) testWebApp {
 	t.Helper()
+	return newTestWebAppFixture(t, updateManager, false)
+}
+
+func newTestWebAppWithRealBootstrap(t *testing.T) testWebApp {
+	t.Helper()
+	return newTestWebAppFixture(t, nil, true)
+}
+
+func newTestWebAppFixture(t *testing.T, updateManager updater.Manager, realBootstrap bool) testWebApp {
+	t.Helper()
 	repository, err := store.Open(
 		context.Background(),
 		filepath.Join(t.TempDir(), "openvasconf.db"),
@@ -70,8 +97,12 @@ func newTestWebAppWithUpdater(t *testing.T, updateManager updater.Manager) testW
 	t.Cleanup(func() { _ = repository.Close() })
 
 	authenticator := auth.New(repository, time.Hour)
-	if _, err := authenticator.Bootstrap(context.Background(), testAdminPassword); err != nil {
-		t.Fatal(err)
+	if realBootstrap {
+		if _, err := authenticator.Bootstrap(t.Context(), testAdminPassword); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		seedTestAdmin(t, repository)
 	}
 	options := gmp.Options{
 		Scanners:    []gmp.Option{{ID: "scanner-1", Name: "OpenVAS Default"}},
@@ -135,7 +166,7 @@ func (m *fakeUpdateManager) Acknowledge(context.Context) error {
 }
 
 func TestLoginCSRFAndSecurityHeaders(t *testing.T) {
-	app := newTestWebApp(t)
+	app := newTestWebAppWithRealBootstrap(t)
 
 	response, err := app.client.Get(app.server.URL + "/login")
 	if err != nil {
