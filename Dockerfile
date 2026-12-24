@@ -27,13 +27,13 @@ FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c
 
 # Both final images keep the BusyBox security floor and accept newer Alpine revisions.
 RUN apk add --no-cache \
-        docker-cli=29.9.3-r1 \
-        docker-cli-compose=5.7.2-r0 \
-        'busybox>=1.37.0-r35' \
-        'busybox-binsh>=1.37.0-r35' \
+        docker-cli=29.10.2-r0 \
+        docker-cli-compose=5.8.1-r0 \
+        'busybox>=1.38.0-r13' \
+        'busybox-binsh>=1.38.0-r13' \
         libcrypto3=3.5.10-r0 \
         libssl3=3.5.10-r0 \
-        'ssl_client>=1.37.0-r35' \
+        'ssl_client>=1.38.0-r13' \
     && addgroup -g 1001 -S openvasconf \
     && adduser -u 1001 -S -D -H -G openvasconf openvasconf \
     && install -d -o openvasconf -g openvasconf -m 0700 /state /backups \
@@ -48,11 +48,11 @@ ENTRYPOINT ["/usr/local/bin/openvasconf-updater"]
 FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS runtime
 
 RUN apk add --no-cache \
-        'busybox>=1.37.0-r35' \
-        'busybox-binsh>=1.37.0-r35' \
+        'busybox>=1.38.0-r13' \
+        'busybox-binsh>=1.38.0-r13' \
         libcrypto3=3.5.10-r0 \
         libssl3=3.5.10-r0 \
-        'ssl_client>=1.37.0-r35' \
+        'ssl_client>=1.38.0-r13' \
     && addgroup -g 1001 -S openvasconf \
     && adduser -u 1001 -S -D -H -G openvasconf openvasconf \
     && install -d -o openvasconf -g openvasconf -m 0700 /data
